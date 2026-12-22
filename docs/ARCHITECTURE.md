@@ -1,16 +1,16 @@
 # Scala EE Remote: architecture
 
-Draft 0.3, 2026-12-22. A member of the Scala EE family: pages of Scala EE UI that run on the server, for a browser that
+Draft 0.4, 2026-12-22. A member of the Scala EE family: pages of Scala EE UI that run on the server, for a browser that
 shows them over a WebSocket. Decided by the owner on 2026-12-22. Ids: decisions `ADR-Rn`, budgets `B-Rn` (the plan's),
 evidence `E-Rn`.
 
-**Status.** The plan's packages R3, R4 and R5 are built and checked. R3 (`docs/evidence/E-R3-runtime-and-player.md`): the
+**Status.** The plan's packages R3 to R6 are built and checked. R3 (`docs/evidence/E-R3-runtime-and-player.md`): the
 document, the player in the server's JAR, the endpoint, tickets, going on after an interruption, limits, goodbyes, and the
 player as a component. R4 (`docs/evidence/E-R4-navigation-services-files.md`): addresses and the way back, a session that
 lives as long as its user works, services from CDI, files. R5 (`docs/evidence/E-R5-pages-that-come-back.md`): a page that
-is built again with what its user had entered, after a restart, a release, a reload, or a tab that was hidden for long. Not
-there yet: measuring and commands to the browser (R6), parts that run in the browser (R7), the load test and the security
-review (R8). Nothing is released.
+is built again with what its user had entered, after a restart, a release, a reload, or a tab that was hidden for long. R6
+(`docs/evidence/E-R6-tables-windows-gestures.md`): tables that scroll, columns and windows that are dragged. Not there yet: parts that run
+in the browser (R7), the load test and the security review (R8). Nothing is released.
 
 ## 1. Purpose and scope
 
@@ -20,7 +20,7 @@ use. Here a page is a component whose handlers run where the data is. The applic
 its own pages, and no Scala.js in its build.
 
 **What it is not for**: a page that many strangers read (every open page costs memory on the server), one that has to work
-without a connection, and one that draws or drags at the speed of the hand. Those are pages in the browser, and
+without a connection, and one that draws at the speed of the hand. Those are pages in the browser, and
 `RemoteView` (6.5) shows a remote page within one of them.
 
 | Belongs to | What |
@@ -59,11 +59,11 @@ had entered, and the next page begins with it (5.4, 6.7).
 `shared` holds what both ends say about the connection (5.2) and is a source directory of both. `template` is an
 application of its own.
 
-The player is linked when `remote`'s resources are made, as a classic script. The Closure compiler makes it 25 KiB with gzip;
+The player is linked when `remote`'s resources are made, as a classic script. The Closure compiler makes it 32 KiB with gzip;
 Scala.js has deprecated that compiler, and without it the player had 36 KiB when it had 19 with it. Both are within B-R1, 60 KiB (`playerCheck`).
 A few things keep it small, and undoing one of them is easy to overlook: no `Map` and no `Vector` in what the player
 reaches, no interpolated number that brings the formatter, no `split`, which brings a regular expression's whole engine
-(7 KiB), and texts read from the start as a plain JavaScript object.
+(7 KiB), no `sortBy`, which brings all of the collections (17 KiB), and texts read from the start as a plain JavaScript object.
 
 `META-INF/native-image` names the two resources for a GraalVM native image.
 
@@ -368,6 +368,17 @@ is an entry like the others: it goes in when the user takes the entries over.
 
 **A page that cannot be shown with what was kept** within its first ten seconds, forgets it, so that loading it again helps.
 
+### 6.8 What follows the pointer
+
+A handler on the server is 20 to 200 ms away, and a hand notices 20. So the player drags by itself what a user drags: a
+table's columns, a window by its header and its edges. It scrolls tables and lists, keeps a header above its columns, an open list at its
+field and a window in sight, and tells the page how it ended. What the page has to say of a width or a place while the user has
+it in hand waits (Scala EE UI's ARCHITECTURE 16.7; ADR-R14).
+
+The rows of a table are the server's. It is told how far the table is scrolled, at most every 50 ms and not before it has answered
+the last time, and sends the rows that are seen with some around them. Who scrolls faster than the network sees empty space for as long as
+the way there and back takes.
+
 ## 7. Who may do what
 
 ### 7.1 Tickets and owners
@@ -484,6 +495,7 @@ text. `accept` refuses by name and type and proves nothing about the content.
 | ADR-R11 | The state is what the user entered, against what the model was | The whole model, which would bring back what somebody else has changed; or the page's tree, which no release after this one could read |
 | ADR-R12 | The state goes out after each change | Only before an orderly end: a server that crashes sends nothing |
 | ADR-R13 | The page that is built again is shown when it can take the place | In place, which would show it empty first and lose the cursor |
+| ADR-R14 | The player drags columns and windows by itself, by what the elements say of themselves | A message for each move, which lags behind the hand by the way to the server; or an application's JavaScript in the page, which is what R7 is for |
 
 ## Appendix: revisions
 
@@ -492,3 +504,4 @@ text. `accept` refuses by name and type and proves nothing about the content.
 | 0.1 | 2026-12-22 | The first: package R3 |
 | 0.2 | 2026-12-22 | Package R4: 4.1, 4.2 and 4.4, `documents`, `scopes`, the files' limits, any address, `PageRequest.http`; 6.5, within an application of the browser's; 6.6, addresses and the way back; 7.2, a session lives as long as its user works; 7.4, services; 7.5, files; ADR-R6 to ADR-R9 |
 | 0.3 | 2026-12-22 | Package R5: 5.4, what a page leaves behind; 5.5, a page nobody uses; 5.6, the end of the server; 6.7, a page that is built again; the words `state`, `hidden`, `visible` and `left`, the reason `parked`; the settings for it; ADR-R5 anew, ADR-R10 to ADR-R13 |
+| 0.4 | 2026-12-22 | Package R6: 6.8 new, what follows the pointer; 1, what it is not for; 3, the player's size; ADR-R14 |

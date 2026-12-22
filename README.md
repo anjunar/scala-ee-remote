@@ -188,11 +188,12 @@ An application that is only shown this way needs no documents of its own: `setDo
 | | |
 |---|---|
 | Pages, events, fields, going on after an interruption, limits, the player | works in Chromium, Firefox and WebKit |
-| Tables, forms and most controls of Scala EE UI | work; the keyboard within a table and its editors do not yet |
+| Tables, forms and nearly all controls of Scala EE UI | work: tables scroll and load, columns are dragged, cells are edited, with the keyboard too. `imageCropper` does not yet |
 | Addresses and navigation, also within an application of the browser's; services from CDI; files there and back | works in the same browsers |
-| Windows and notifications of Scala EE UI | open, close and hold forms; moving and centring them does not work yet |
+| Windows and notifications of Scala EE UI | work, windows are moved and made larger |
 | A page that is built again after a restart, a release, a reload or a longer absence | works in the same browsers |
-| Measuring, focus and dialogs from the server, parts that run in the browser | planned |
+| How large an element is, whether it is seen, the focus and scrolling, asked and told by the page | works in the same browsers |
+| Parts that run in the browser | planned |
 
 The design, with the reasons for it, is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
