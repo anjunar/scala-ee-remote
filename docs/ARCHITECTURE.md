@@ -1,16 +1,17 @@
 # Scala EE Remote: architecture
 
-Draft 0.4, 2026-12-22. A member of the Scala EE family: pages of Scala EE UI that run on the server, for a browser that
+Draft 0.5, 2026-12-23. A member of the Scala EE family: pages of Scala EE UI that run on the server, for a browser that
 shows them over a WebSocket. Decided by the owner on 2026-12-22. Ids: decisions `ADR-Rn`, budgets `B-Rn` (the plan's),
 evidence `E-Rn`.
 
-**Status.** The plan's packages R3 to R6 are built and checked. R3 (`docs/evidence/E-R3-runtime-and-player.md`): the
+**Status.** The plan's packages R3 to R7 are built and checked. R3 (`docs/evidence/E-R3-runtime-and-player.md`): the
 document, the player in the server's JAR, the endpoint, tickets, going on after an interruption, limits, goodbyes, and the
 player as a component. R4 (`docs/evidence/E-R4-navigation-services-files.md`): addresses and the way back, a session that
 lives as long as its user works, services from CDI, files. R5 (`docs/evidence/E-R5-pages-that-come-back.md`): a page that
 is built again with what its user had entered, after a restart, a release, a reload, or a tab that was hidden for long. R6
-(`docs/evidence/E-R6-tables-windows-gestures.md`): tables that scroll, columns and windows that are dragged. Not there yet: parts that run
-in the browser (R7), the load test and the security review (R8). Nothing is released.
+(`docs/evidence/E-R6-tables-windows-gestures.md`): tables that scroll, columns and windows that are dragged. R7
+(`docs/evidence/E-R7-islands-and-ember.md`): parts of a page that run in the browser, the editor Ember as the first. Not there
+yet: the load test and the security review (R8). Nothing is released.
 
 ## 1. Purpose and scope
 
@@ -26,6 +27,7 @@ without a connection, and one that draws at the speed of the hand. Those are pag
 | Belongs to | What |
 |---|---|
 | Scala EE UI, `scala-ee-ui-remote` | The page itself: recording a turn as a batch, the mirror of what the browser shows, the player's core that applies batches and reports events and fields (its ARCHITECTURE 16) |
+| Scala EE UI Ember | The editor for documents, which `remote-ember` puts into a page (7.7) |
 | Scala EE WebSocket | The connection's protocol, the check of the origin |
 | Here | Which page a browser gets, for how long, under which limits; the document; the browser's end of the connection |
 
@@ -52,8 +54,10 @@ had entered, and the next page begins with it (5.4, 6.7).
 |---|---|---|---|
 | `remote` | JVM | `scala-ee-remote` | 4, 5 and 7. Its JAR has the linked player |
 | `remote-cdi` | JVM | `scala-ee-remote-cdi` | 7.4, for a deployment with `scala-ee-servlet-cdi` |
+| `remote-ember` | JVM | `scala-ee-remote-ember` | 7.7. Its JAR has the linked editor |
 | `player` | Scala.js | `scala-ee-remote-player` | 6, for an application with a client of its own |
 | `player-app` | Scala.js | no | The program that `remote`'s JAR has |
+| `ember-island` | Scala.js | no | The program that `remote-ember`'s JAR has |
 | `player-tests`, `remote-tests` | | no | The checks |
 
 `shared` holds what both ends say about the connection (5.2) and is a source directory of both. `template` is an
@@ -80,12 +84,14 @@ descriptions: built before, not changed afterwards.
 | `name`, `path` | `app`, `/` | The addresses under `/_remote`, and where the pages are |
 | `documents` | yes | Whether the application has documents of its own (6.5) |
 | `user`, `anonymous` | `remoteUser`, no | Who somebody is, and whether a page opens for nobody in particular (7) |
+| `islands` | none | The code of islands that the application gives out (7.6) |
 | `grace` | 60 s | How long a page waits for its browser |
 | `hiddenFor`, `idleFor` | 5 min, 30 min | How long a page runs that is hidden, or whose user does nothing (5.5) |
 | `secrets` | none | `setSecretFile(path)` or `setSecret(secret, before*)`: what closes the state that the browsers keep (5.4). Without one, a restart loses what was entered and not saved, and the log says so |
 | `stateLifetime`, `maxStateSize` | 1 day, 256 KiB | 5.4 |
 | `formMapper` | made from the models | The JSON mapper that writes down a form's model (5.4) |
 | `maxPagesPerSession`, `maxPages`, `maxNodes` | 20, 10 000, 50 000 | 7.3 |
+| `maxMessageSize` | 4 Mi characters | How long one message of the browser's may be, all its parts together (5.2): the longest text that somebody enters |
 | `maxMessagesPerSecond` | 200 | On the average, twice as many at once. More is read later, not refused |
 | `busyWarning` | 10 s | 5.3 |
 | `document`, `title`, `styles` | | 4.3 |
@@ -131,6 +137,7 @@ files a prefix of their own, as the template does.
 | Address | |
 |---|---|
 | `/_remote/player-<hash>.js`, `.css` | For a year. The name of another version gets the current one with `no-cache`: a document from before an update finds a player |
+| `/_remote/<island>-<hash>.js`, `<island>-<n>-<hash>.css` | The code of an island (7.6), in the same way |
 | `/_remote/<name>/start` | The start of a page as JSON, `no-store` (5.2) |
 | `/_remote/<name>/alive` | 204, for the session (7.2) |
 | `/_remote/<name>/file/<page>/<file>`, `/upload/<page>/<field>` | 7.5 |
@@ -144,8 +151,8 @@ sees the handshake as it sees every request.
 
 ### 5.1 The connection
 
-`RemoteSocket` is the endpoint, `RemoteLine` what it does. Messages of up to 512 KiB are read; a longer one ends the
-connection with 1009, and the page waits. A connection that says no `hello` within 10 seconds is closed, and so is one that
+`RemoteSocket` is the endpoint, `RemoteLine` what it does. Frames of up to 512 KiB are read; a longer one ends the
+connection with 1009, and the page waits. The player sends what is longer in parts (5.2). A connection that says no `hello` within 10 seconds is closed, and so is one that
 says nothing for 150 seconds: the player says something every 25, and a browser in the background lets it once a minute.
 
 **It never waits for the page.** What it reads it hands to the page's thread, so that a ping is answered while a handler
@@ -159,8 +166,8 @@ others are words about the connection: the word, and a line `name: value` for ea
 | Word | From | Values |
 |---|---|---|
 | `hello` | browser, first | `version`, `ticket`, `address`, `language`, `zone`, `window`; coming back, `page` and `applied`; `state`, what the browser has kept; `hidden: yes` |
-| `welcome` | server | `page`, the page's name; `lost: yes`, when what the browser had kept is of no use |
-| `state` | server | `data`, for the browser to keep instead of what it has; empty when there is nothing to keep |
+| `welcome` | server | `page`, the page's name; `lost: all`, when what the browser had kept is of no use, `lost: some`, when it was not everything |
+| `state` | server | `data`, for the browser to keep instead of what it has; empty when there is nothing to keep. `lost: some` when not everything that the user has entered is in it (5.4) |
 | `hidden`, `visible` | browser | The page is behind another tab, or in front again |
 | `left` | server | Something the user had entered is kept, and no form of the page shows it |
 | `ping`, `pong` | browser, server | |
@@ -177,10 +184,15 @@ others are words about the connection: the word, and a line `name: value` for ea
 | `version` | The player is another version's | The same |
 | `elsewhere` | Another connection has the page | The same |
 | `limit` | 7.3 | Says so |
+| `large` | A message is longer than `maxMessageSize` | Says that a text is too long, and leaves everything on the screen, to be copied. It does not send such a message at all |
 | `login` | The session has ended | Says so |
 | `broken`, `protocol` | The page cannot go on; the message was none | Says so |
 
-The version is the words' and the page's messages' together, `2.2`. A `hello` of another version gets `goodbye version` and
+**A long message goes in parts.** The first ones begin with `+` and the last with `=`, of up to 128 Ki characters each, and the
+server answers each but the last with `pong`. So a document of a megabyte on a slow line is no silence that ends the connection,
+and what is heard between the parts tells the player that somebody is there. Nothing else comes in between. **ADR-R15.**
+
+The version is the words' and the page's messages' together, `3.4`. A `hello` of another version gets `goodbye version` and
 is not read further.
 
 **They are lines and not JSON.** `hello` is what a stranger says first, and lines are read in ten lines of code that both ends
@@ -261,6 +273,9 @@ secret without a loss. All servers of an application have the same one.
 `Control.secret()`.
 
 **How large**: 256 KiB as they go over the wire, more than a very large form has. What is larger loses its largest entry, and the log says which.
+The browser is told that the state is not all (`lost: some`). As long as the page is on the screen, nothing is lost by that: the display gives
+the next one everything it shows (6.7), as if nothing had been kept. When the document is loaded again there is no such display, and the player
+says that not everything could be restored.
 
 ### 5.5 A page nobody uses
 
@@ -358,7 +373,8 @@ places that are scrolled, and at least half as much text. That is for a page who
 field, what is in fields outside of a form, the cursor with its selection, and how far everything is scrolled. An element is found by its
 `id`, a field by its `name` and which one of that name it is, anything else by its place. A value goes in as if it was typed again, so that
 the page hears of it. What has no place yet is tried again with each change for five seconds, and scrolling only until the
-user scrolls.
+user scrolls. An island (7.6) gets its value, and what it says of itself with `IslandElement.view`,
+where its cursor is for one. It begins anew with that: what an editor has besides, its history of changes, is gone.
 
 **What was typed waits where the form waits.** If somebody has saved the record meanwhile, the form shows theirs, and a value from the screen
 is an entry like the others: it goes in when the user takes the entries over.
@@ -414,7 +430,7 @@ each action checks the rights itself, as a resource of a REST interface does.
 | What a page keeps in its browser | 256 KiB; the server keeps nothing of it |
 | Nodes of a page | It ends with `limit`, and the log says so |
 | Messages | Read more slowly |
-| One message | 512 KiB |
+| One message | `maxMessageSize`, 4 Mi characters; a frame 512 KiB |
 | Waiting for the page | 1 MiB |
 | On its way to the browser | 64 KiB, and Scala EE WebSocket ends the connection of a client that reads nothing |
 
@@ -468,6 +484,65 @@ turn of its own, when it is whole. It lies in `directory` until its field is gon
 Name and type are the browser's word. A name loses its directory, control characters and those that turn the direction of a
 text. `accept` refuses by name and type and proves nothing about the content.
 
+### 7.6 Islands
+
+Some parts of a page cannot run on a server: an editor for documents, a drawing, a map. They run in the browser, as an element
+that a program of its own fills. The page has the element, its properties, its events and its value; what that is, is Scala EE UI's (its
+ARCHITECTURE 16.8). Here is how its program gets there.
+
+```scala
+object Charts:
+  val code = IslandCode("charts", getClass, "/com/example/charts.js", "/com/example/charts.css")
+
+RemoteSettings().addIslands(Charts.code)
+
+island("sales-chart", Charts.code.entries*) { give("points", points) }
+```
+
+**An `IslandCode` is one program and its style sheets, from the class path.** So a library can have an island in its JAR, as `remote-ember`
+does, and an application needs no Scala.js for it. The files go out under `/_remote`, with gzip, by a name that changes with what is in them,
+and for a year. The browser loads them with the first page that has such an island, and once, also when it shows the page within an application
+of its own (6.5): a program that defines an element cannot be taken back, so it stays.
+
+**The application names what it gives out** (`addIslands`). A page with an island that is not named ends with `broken`, and the log says what is
+missing: found with the first look at the page, and not by a user in front of an empty box. Two different codes of one name are refused by `install`.
+
+**What an island says is a stranger's word**, as that of every field. Its value is a text, and whoever stores it reads it first.
+
+### 7.7 Documents: the editor Ember
+
+`scala-ee-remote-ember` has the editor of Scala EE UI Ember as a field of a form:
+
+```scala
+RemoteSettings().addIslands(EmberInput.code)
+
+form("offer", offer) {
+  emberInput(_.text) { label("The offer's text"); pictures("/service/pictures") }
+}
+```
+
+The value is the document as Ember's JSON, and an empty text as long as nobody has written anything. `label`, `language`, `fullRibbon()`, `pages()`,
+`theme` and `pictures` say how the editor is, `editable` and the checks are every field's. The program has 736 KiB with gzip and is in the browser's cache
+from then on; the player does not grow by it.
+
+**The page learns of a change in a pause**, half a second after the last key, or with the next thing the user does. From the second time on it gets what is new
+(Scala EE UI's ARCHITECTURE 16.8): a new document has 23 KB of JSON before the first word, nearly all of it Word's styles, and a sentence that is typed into it then is a message
+of 68 bytes.
+
+**The server reads the document before it stores it.** `scala-ee-ui-ember-document-formats` runs on the JVM and refuses what is no document of the same profile, with limits for its size;
+it also makes the HTML for a mail or a print. `TestDocuments` in `remote-tests` is that in fifteen lines. The module does not depend on it, since not every
+page needs it. A document with `pages()` has sections, so its profile there needs them too.
+
+**Pictures** go to an address of the application's: a `POST` with the picture, its type and its name, answered with the address that the document gets. It is
+the application that knows where pictures live, who may see them and how large they may be. The content type makes the request one that a
+browser does not send from another site without asking first; the application's own protection against forged requests counts as for its other addresses. Without `pictures` the user can name addresses only.
+
+**A document that Ember cannot read is not shown** and not changed: the island says so in its place, and the page hears of it with the event `failed`.
+
+**What it does not do.** After a restart the document is there with every letter and the cursor where it was, and the editor begins anew: no undo of what was
+before. Two users in one document do not see each other; who saves last is told by the record's version. Ember writes some of its styles into the document
+by itself, which `style-src 'self'` refuses: that is a question for R8. The ribbon's style sheet is a file here and no part of it.
+
 ## 8. Checks
 
 | Check | What |
@@ -475,7 +550,7 @@ text. `accept` refuses by name and type and proves nothing about the content.
 | `remoteTests/testFull` | The server's end over real sockets: visitors that keep to the protocol, and others. sbt 2's `test` leaves out what it takes for unchanged |
 | `npm/browser-tests` | The player and the server in Chromium, Firefox and WebKit, with a network between them that a test cuts, delays or silences, and a server that it stops, kills and starts |
 | `npm/browser-tests/template.mjs` | The template as somebody gets it: a copy, `sbt run`, a browser |
-| `playerCheck` | B-R1 |
+| `playerCheck` | B-R1, and the size of the editor |
 | `reflectionCheck` | No reflection at run time in the published JARs |
 
 ## 9. Decisions
@@ -495,7 +570,10 @@ text. `accept` refuses by name and type and proves nothing about the content.
 | ADR-R11 | The state is what the user entered, against what the model was | The whole model, which would bring back what somebody else has changed; or the page's tree, which no release after this one could read |
 | ADR-R12 | The state goes out after each change | Only before an orderly end: a server that crashes sends nothing |
 | ADR-R13 | The page that is built again is shown when it can take the place | In place, which would show it empty first and lose the cursor |
-| ADR-R14 | The player drags columns and windows by itself, by what the elements say of themselves | A message for each move, which lags behind the hand by the way to the server; or an application's JavaScript in the page, which is what R7 is for |
+| ADR-R14 | The player drags columns and windows by itself, by what the elements say of themselves | A message for each move, which lags behind the hand by the way to the server; or an application's JavaScript in the page, which is what islands are for (7.6) |
+| ADR-R15 | Long messages go in parts, each of them answered | Larger frames: on a slow line the connection would count as lost in the middle of one; or a value over HTTP, which would arrive before or after the events around it |
+| ADR-R16 | An island is a custom element with a text for a value, and its program a file that the application names | Components that run on both sides, which would need the application's classes in the browser and a build with Scala.js; or any script by its address, which a strict policy refuses and nobody finds when it is gone |
+| ADR-R17 | The editor is a module of its own with its program in the JAR | In the player, which would grow by twenty times for pages that have no document; or left to each application, which would then need Scala.js |
 
 ## Appendix: revisions
 
@@ -505,3 +583,4 @@ text. `accept` refuses by name and type and proves nothing about the content.
 | 0.2 | 2026-12-22 | Package R4: 4.1, 4.2 and 4.4, `documents`, `scopes`, the files' limits, any address, `PageRequest.http`; 6.5, within an application of the browser's; 6.6, addresses and the way back; 7.2, a session lives as long as its user works; 7.4, services; 7.5, files; ADR-R6 to ADR-R9 |
 | 0.3 | 2026-12-22 | Package R5: 5.4, what a page leaves behind; 5.5, a page nobody uses; 5.6, the end of the server; 6.7, a page that is built again; the words `state`, `hidden`, `visible` and `left`, the reason `parked`; the settings for it; ADR-R5 anew, ADR-R10 to ADR-R13 |
 | 0.4 | 2026-12-22 | Package R6: 6.8 new, what follows the pointer; 1, what it is not for; 3, the player's size; ADR-R14 |
+| 0.5 | 2026-12-23 | Package R7: 7.6 new, islands; 7.7 new, the editor Ember; 5.2, long messages in parts, `large`, what `lost` says; 5.4, a state that is not all; 4.1, `islands`, `maxMessageSize`; ADR-R15 to ADR-R17 |

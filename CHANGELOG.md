@@ -21,5 +21,8 @@ The first version, a preview.
 * A user who works stays signed in; one who does nothing is signed out as elsewhere. Signing out ends all pages.
 * `scala-ee-remote-cdi`: `inject[T]` in a page, with the page's own request and the browser's session.
 * `RemoteFiles.download` hands a file to the browser from a handler, `fileUpload` takes files from the user, both over HTTP.
+* Islands: parts of a page that a program in the browser fills. `IslandCode` has the program and its style sheets, `RemoteSettings.addIslands` gives them
+  out. A text of several megabytes goes in parts, and after that only what is new in it.
+* `scala-ee-remote-ember`: `emberInput(_.text)` is Ember's document editor as a field of a form.
 * `scala-ee-remote-player`: `remoteView`, a component that shows a remote page within a page that runs in the browser, at an
   address of its own or following the application's router.

@@ -19,7 +19,7 @@ Scala 3. The family's entry on GitHub, with a link to every library: [anjunar/sc
 libraryDependencies += "com.anjunar" %% "scala-ee-remote" % "0.9.0-SNAPSHOT"
 ```
 
-It brings Scala EE UI, Scala EE Servlet and Scala EE WebSocket. The browser's part is in its JAR, 25 KiB with gzip. It needs
+It brings Scala EE UI, Scala EE Servlet and Scala EE WebSocket. The browser's part is in its JAR, 32 KiB with gzip. It needs
 sbt 2.1 and Scala 3.9.0 or later; the family is built and checked on JDK 25.
 
 ## A first example
@@ -95,6 +95,30 @@ fileUpload(file => customers.read(file.inputStream)) { accept(".csv", "text/csv"
 
 A user who works in a page stays signed in, and one who does nothing is signed out as elsewhere. Signing out ends all pages.
 
+## A document in a form
+
+`scala-ee-remote-ember` has the editor [Ember](https://github.com/anjunar/scala-ee-ui-ember) as a field. The editor runs in the browser, and the page has
+the document:
+
+```scala
+libraryDependencies += "com.anjunar" %% "scala-ee-remote-ember" % "0.9.0-SNAPSHOT"
+
+RemoteSettings().addIslands(EmberInput.code)
+
+form("offer", offer) {
+  emberInput(_.text) {
+    label("The offer's text")
+    pictures("/service/pictures")      // takes a POST with a picture and answers with its address
+  }
+}
+```
+
+`offer.text` is a `Property[String]` with Ember's JSON. It comes from the browser, so read it with
+`scala-ee-ui-ember-document-formats` before it is stored; that also makes HTML of it.
+
+What else has to run in the browser, a map or a chart, is an `island` of Scala EE UI, whose program the application gives out with an `IslandCode`
+([architecture](docs/ARCHITECTURE.md), 7.6).
+
 ## A page that comes back
 
 A page is built again when the server was started again, also with a new release, when the user loads it again, and when its
@@ -160,6 +184,7 @@ RemoteSettings()
   .setGrace(2.minutes)                             // how long a page waits for its browser
   .setHiddenFor(10.minutes).setIdleFor(1.hour)     // how long a page runs that nobody uses
   .setMaxPagesPerSession(10)
+  .setMaxMessageSize(8 * 1024 * 1024)              // the longest text that somebody enters
   .setLatency(300.millis)                          // for development: as on a slow connection
 ```
 
@@ -188,12 +213,12 @@ An application that is only shown this way needs no documents of its own: `setDo
 | | |
 |---|---|
 | Pages, events, fields, going on after an interruption, limits, the player | works in Chromium, Firefox and WebKit |
-| Tables, forms and nearly all controls of Scala EE UI | work: tables scroll and load, columns are dragged, cells are edited, with the keyboard too. `imageCropper` does not yet |
+| Tables, forms and nearly all controls of Scala EE UI | work: tables scroll and load, columns are dragged, cells are edited, with the keyboard too. `imageCropper` does not |
 | Addresses and navigation, also within an application of the browser's; services from CDI; files there and back | works in the same browsers |
 | Windows and notifications of Scala EE UI | work, windows are moved and made larger |
 | A page that is built again after a restart, a release, a reload or a longer absence | works in the same browsers |
 | How large an element is, whether it is seen, the focus and scrolling, asked and told by the page | works in the same browsers |
-| Parts that run in the browser | planned |
+| Parts that run in the browser, and Ember's document editor as one of them | work in the same browsers |
 
 The design, with the reasons for it, is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
