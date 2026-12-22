@@ -21,7 +21,7 @@ object Remote {
     */
   def install(info: DeploymentInfo, settings: RemoteSettings = RemoteSettings())(content: PageRequest => AbstractComponent): RemotePages = {
     settings.check()
-    val pages = new RemotePages(settings, content)
+    val pages = new RemotePages(settings, content, () => info.maxEntitySize)
     RemoteFilter.of(info).add(info, pages)
     if (settings.documents) {
       val name = s"scala-ee-remote-${settings.name}"

@@ -109,10 +109,10 @@ class RemoteSuite extends FunSuite {
     back.expectBatch("\"2\"")
     back.all.prependAll(line.all)
     assertEquals(server.forAll.connected, 1)
-    val before = TestPages.living.get
+    val before = server.living
     back.cut()
     eventually(server.forAll.size == 0)
-    eventually(TestPages.living.get == before - 1)
+    eventually(server.living == before - 1)
     val late = browser.connect("/_remote/open/socket")
     late.hello(browser.start("/open").ticket, "/open", "page" -> line.page, "applied" -> shown.toString)
     assertEquals(late.reason(), "gone")
@@ -121,14 +121,14 @@ class RemoteSuite extends FunSuite {
   test("a connection that breaks before its page is there leaves none behind") {
     val browser = visitor()
     val start   = browser.start("/open")
-    val before  = TestPages.living.get
+    val before  = server.living
     (1 to 100).foreach { _ =>
       val line = browser.connect(start.socket)
       line.hello(start.ticket, "/open")
       line.cut()
     }
     eventually(server.forAll.size == 0, seconds = 10)
-    eventually(TestPages.living.get == before)
+    eventually(server.living == before)
   }
 
   test("a second connection takes the page over") {
@@ -149,9 +149,9 @@ class RemoteSuite extends FunSuite {
   test("a browser that is gone says so, and the page ends at once") {
     val line = visitor().open("/open")
     line.expectBatch("\"add\"")
-    val before = TestPages.living.get
+    val before = server.living
     line.say("bye")
-    eventually(TestPages.living.get == before - 1)
+    eventually(server.living == before - 1)
   }
 
   test("the connection is alive while a handler takes long, and the log says that it does") {

@@ -41,20 +41,15 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
 
   around.moved = address => if (isOver) around.leave() else view.moved(address)
 
-  private var closing = List.empty[() => Unit]
-  listen(dom.window, "online")(_ => wake())
-  listen(dom.window, "offline")(_ => wake())
-  listen(dom.document, "visibilitychange")(_ => if (!dom.document.hidden) wake())
-  listen(dom.window, "pagehide")(event => leave(event.asInstanceOf[js.Dynamic].persisted.asInstanceOf[Boolean]))
-  listen(dom.window, "pageshow")(event => if (event.asInstanceOf[js.Dynamic].persisted.asInstanceOf[Boolean]) wake())
-  "pointerdown keydown input".split(" ").foreach(event => listen(host, event)(_ => use()))
+  private val uploads   = new Uploads(() => notice.show(text("failed"), null, FailureShown))
+  private val listeners = new Listeners
+  listeners.add(host, "change")(event => if (!isOver) uploads.take(event.target.asInstanceOf[js.Dynamic]))
+  listeners.add(dom.window, "online offline")(_ => wake())
+  listeners.add(dom.document, "visibilitychange")(_ => if (!dom.document.hidden) wake())
+  listeners.add(dom.window, "pagehide")(event => leave(event.asInstanceOf[js.Dynamic].persisted.asInstanceOf[Boolean]))
+  listeners.add(dom.window, "pageshow")(event => if (event.asInstanceOf[js.Dynamic].persisted.asInstanceOf[Boolean]) wake())
+  listeners.add(host, "pointerdown keydown input")(_ => use())
   private val ticking = dom.window.setInterval(() => if (isWelcome) probe(), PingEvery)
-
-  private def listen(target: dom.EventTarget, name: String)(handler: dom.Event => Unit): Unit = {
-    val listener: js.Function1[dom.Event, Unit] = event => handler(event)
-    target.addEventListener(name, listener, true)
-    closing ::= (() => target.removeEventListener(name, listener, true))
-  }
 
   private def later(delay: Double)(task: => Unit): Int = {
     val run: js.Function0[Any] = () => task
@@ -304,8 +299,8 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
     dom.window.clearTimeout(telling)
     dom.window.clearTimeout(asking)
     dom.window.clearInterval(ticking)
-    closing.foreach(_())
-    closing = Nil
+    listeners.close()
+    uploads.close()
     around.close()
     view.close()
     notice.hide()

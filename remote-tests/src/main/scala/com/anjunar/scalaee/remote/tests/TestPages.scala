@@ -15,14 +15,17 @@ import com.anjunar.scalaee.ui.html.EventDsl.on
 import com.anjunar.scalaee.ui.html.TextComponent.text
 import com.anjunar.scalaee.ui.statement.foreach
 
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import scala.concurrent.duration.*
 
 /** The pages of the tests, by the last part of their address. */
 object TestPages {
 
-  /** How many pages have been built and not unmounted. */
-  val living = new AtomicInteger
+  private val counts = new ConcurrentHashMap[Int, AtomicInteger]
+
+  /** How many pages the server at this port has built and not unmounted: the suites run side by side. */
+  def living(port: Int): AtomicInteger = counts.computeIfAbsent(port, _ => new AtomicInteger)
 
   final class Tag(val tagName: String)(body: Tag ?=> Unit) extends ElementComponent {
     override def compose(): Unit = DslLayer.render(this)(body(using this))
@@ -38,18 +41,19 @@ object TestPages {
   def of(page: PageRequest): AbstractComponent = {
     val path = page.address.takeWhile(char => char != '?' && char != '#')
     val kind = if (path.contains("/routes")) "routes" else path.split('/').lastOption.getOrElse("")
-    val made = kind match {
+    kind match {
       case "routes" => TestRoutes.main(path.take(path.indexOf("/routes") + "/routes".length), page.address)
+      case "files"  => TestFiles.main
       case "broken" => throw new IllegalStateException("expected: a page that cannot be built")
       case "large"  => new Tag("main")({ (1 to 200).foreach(number => tag("p") { text(s"$number") {} }) })
       case _        => new Tag("main")(everything(page))
     }
-    living.incrementAndGet()
-    made
   }
 
   private def everything(page: PageRequest)(using Tag): Unit = {
-    own(com.anjunar.scalaee.property.Subscription.onClose { val _ = living.decrementAndGet() })
+    val alive = living(page.http.localPort)
+    alive.incrementAndGet()
+    own(com.anjunar.scalaee.property.Subscription.onClose { val _ = alive.decrementAndGet() })
     val count = Property(0)
     val log   = Property(Vector.empty[String])
     val rows  = ListProperty[String]()

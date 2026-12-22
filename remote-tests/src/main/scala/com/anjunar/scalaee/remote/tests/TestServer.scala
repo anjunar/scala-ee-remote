@@ -34,7 +34,7 @@ final class TestServer(
       }
       else if (request.servletPath == "/logout") request.getSession(false).foreach(_.invalidate())
       response.contentType = "text/plain"
-      response.writer.write(s"${forAll.size} ${forAll.connected} ${forUsers.size} ${forUsers.connected} ${TestPages.living.get}")
+      response.writer.write(s"${forAll.size} ${forAll.connected} ${forUsers.size} ${forUsers.connected} ${living}")
     }
   }
 
@@ -106,6 +106,9 @@ final class TestServer(
   private val listeners = Await.result(server.start(), 10.seconds)
 
   val address: String = s"127.0.0.1:${listeners.head.address.port}"
+
+  /** How many of the pages for all and of those for users are built and not unmounted. */
+  def living: Int = TestPages.living(listeners.head.address.port).get
 
   def stopDeployment(): Unit = manager.stop()
 

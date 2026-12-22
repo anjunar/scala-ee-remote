@@ -52,20 +52,12 @@ private[client] class Place(start: String) extends PageFrame {
   /** The page has ended, and the user goes elsewhere: whether that is up to this place. */
   def leave(): Unit = ()
 
-  private var isClosed = false
-  private var closing  = List.empty[() => Unit]
-
-  protected final def listen(target: dom.EventTarget, events: String)(handler: dom.Event => Unit): Unit =
-    events.split(" ").foreach { event =>
-      val listener: js.Function1[dom.Event, Unit] = event => handler(event)
-      target.addEventListener(event, listener, true)
-      closing ::= (() => target.removeEventListener(event, listener, true))
-    }
+  protected final val listeners = new Listeners
+  private var isClosed          = false
 
   /** Gives back what it took. */
   final def close(): Unit = {
     isClosed = true
-    closing.foreach(_())
-    closing = Nil
+    listeners.close()
   }
 }

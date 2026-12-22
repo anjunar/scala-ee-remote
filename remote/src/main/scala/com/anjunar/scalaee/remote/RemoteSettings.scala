@@ -5,6 +5,7 @@ import com.anjunar.scalaee.ui.component.UiErrorHandler
 import com.anjunar.scalaee.ui.i18n.I18nRuntime
 import com.anjunar.scalaee.websocket.container.WebSocketDeploymentInfo
 
+import java.nio.file.Path
 import scala.concurrent.duration.*
 
 /** How an application's pages run on the server (docs/ARCHITECTURE.md 4.1), after the family's deployment descriptions:
@@ -55,6 +56,17 @@ final class RemoteSettings {
   /** What a browser may say in a second, on the average. One that says more is heard later. */
   var maxMessagesPerSecond: Int = 200
 
+  /** The bytes of a file that a user sends, for a `FileUpload` that does not say otherwise. The deployment's
+    * `maxEntitySize` is a limit as well.
+    */
+  var maxFileSize: Long = 10L * 1024 * 1024
+
+  /** The bytes of all files of its user's that a page has at the same time. */
+  var maxFilesSize: Long = 100L * 1024 * 1024
+
+  /** Where those files are meanwhile, the system's directory for such files if nobody says otherwise. */
+  var directory: Option[Path] = None
+
   /** How long a page may be busy with one thing before the log says so. */
   var busyWarning: FiniteDuration = 10.seconds
 
@@ -95,6 +107,9 @@ final class RemoteSettings {
   def setMaxPages(pages: Int): RemoteSettings                              = { maxPages = pages; this }
   def setMaxNodes(nodes: Int): RemoteSettings                              = { maxNodes = nodes; this }
   def setMaxMessagesPerSecond(messages: Int): RemoteSettings               = { maxMessagesPerSecond = messages; this }
+  def setMaxFileSize(bytes: Long): RemoteSettings                          = { maxFileSize = bytes; this }
+  def setMaxFilesSize(bytes: Long): RemoteSettings                         = { maxFilesSize = bytes; this }
+  def setDirectory(directory: Path): RemoteSettings                        = { this.directory = Some(directory); this }
   def setBusyWarning(after: FiniteDuration): RemoteSettings                = { busyWarning = after; this }
   def setScopes(scopes: RemoteScopes): RemoteSettings                      = { this.scopes = scopes; this }
   def setI18n(i18n: PageRequest => I18nRuntime): RemoteSettings            = { this.i18n = i18n; this }
@@ -109,6 +124,7 @@ final class RemoteSettings {
     require(texts.nonEmpty, "The player needs its texts in one language at least.")
     require(grace > Duration.Zero && busyWarning > Duration.Zero && latency >= Duration.Zero, "A time cannot be negative.")
     require(maxPages > 0 && maxPagesPerSession > 0 && maxNodes > 0 && maxMessagesPerSecond > 0, "A limit is 1 at least.")
+    require(maxFileSize > 0 && maxFilesSize > 0, "A limit is 1 at least.")
   }
 }
 

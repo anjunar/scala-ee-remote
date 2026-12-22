@@ -11,7 +11,8 @@ import scala.jdk.CollectionConverters.*
 /** The open pages of an application (docs/ARCHITECTURE.md 5): what `Remote.install` returns. */
 final class RemotePages private[remote] (
     private[remote] val settings: RemoteSettings,
-    private[remote] val content: PageRequest => AbstractComponent
+    private[remote] val content: PageRequest => AbstractComponent,
+    private[remote] val mostAtOnce: () => Long
 ) {
   private[remote] val tickets = new Tickets(settings.name)
   private val pages           = new ConcurrentHashMap[String, RemotePage]

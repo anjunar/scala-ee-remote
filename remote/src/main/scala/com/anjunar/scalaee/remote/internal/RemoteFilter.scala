@@ -51,6 +51,10 @@ private[remote] final class RemoteFilter extends HttpFilter {
           response.setHeader("Cache-Control", "no-store")
           response.status = HttpServletResponse.SC_NO_CONTENT
         }
+      case Array(name, "file", page, file) =>
+        serving(name, request, response)(onPage(_, _, page, response)(_.give(file, request, response)))
+      case Array(name, "upload", page, file) =>
+        serving(name, request, response)(onPage(_, _, page, response)(_.take(file, request, response)))
       case Array(name, "socket") if !asksForWebSocket(request) =>
         response.setHeader("Upgrade", "websocket")
         response.sendError(RemoteFilter.UpgradeRequired)
@@ -67,6 +71,12 @@ private[remote] final class RemoteFilter extends HttpFilter {
           case None        => response.sendError(HttpServletResponse.SC_FORBIDDEN)
           case Some(owner) => answer(pages, owner)
         }
+    }
+
+  private def onPage(pages: RemotePages, owner: Owner, page: String, response: HttpServletResponse)(does: RemotePage => Unit): Unit =
+    pages.find(page, owner) match {
+      case None        => response.sendError(HttpServletResponse.SC_NOT_FOUND)
+      case Some(found) => does(found)
     }
 
   private def sendStart(pages: RemotePages, owner: Owner, request: HttpServletRequest, response: HttpServletResponse): Unit =

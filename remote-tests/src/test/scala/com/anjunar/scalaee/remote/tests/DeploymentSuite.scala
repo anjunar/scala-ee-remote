@@ -87,19 +87,21 @@ class DeploymentSuite extends FunSuite {
   test("a deployment that stops says goodbye, and is gone") {
     val info   = Servlets.deployment
     val pages  = Remote.install(info, open)(TestPages.of)
-    val living = TestPages.living.get
     var line: Visitor#Line = null
+    var alive              = new java.util.concurrent.atomic.AtomicInteger
     serving(info) { address =>
       line = new Visitor(address).open("/")
       line.expectBatch("\"add\"")
       assertEquals(pages.size, 1)
       assertEquals(pages.connected, 1)
+      alive = TestPages.living(address.dropWhile(_ != ':').drop(1).toInt)
+      assertEquals(alive.get, 1)
     }
     assertEquals(line.reason(), "stop")
     assertEquals(pages.size, 0)
     val until = System.nanoTime + 5000000000L
-    while (TestPages.living.get > living && System.nanoTime < until) Thread.sleep(20)
-    assertEquals(TestPages.living.get, living)
+    while (alive.get > 0 && System.nanoTime < until) Thread.sleep(20)
+    assertEquals(alive.get, 0)
   }
 
   test("a deployment below a context path keeps to it") {

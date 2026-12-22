@@ -1,6 +1,6 @@
 package com.anjunar.scalaee.remote.tests
 
-import java.net.URI
+import java.net.{URI, URLEncoder}
 import java.net.http.{HttpClient, HttpRequest, HttpResponse, WebSocket}
 import java.util.concurrent.{CompletableFuture, CompletionStage, LinkedBlockingQueue, TimeUnit}
 import scala.collection.mutable
@@ -24,6 +24,14 @@ final class Visitor(server: String) {
       cookies(name) = value
     }
     response
+  }
+
+  /** Sends a file as the player does it, `size` being what it says and not what it sends. */
+  def upload(address: String, name: String, kind: String, content: Array[Byte], size: Long = -1): HttpResponse[String] = {
+    val request = HttpRequest.newBuilder(URI.create(s"http://$server$address")).POST(HttpRequest.BodyPublishers.ofByteArray(content))
+    val headers = Seq("Content-Type" -> kind, "X-Remote-File" -> URLEncoder.encode(name, "UTF-8").replace("+", "%20"), "X-Remote-Size" -> s"${if (size < 0) content.length else size}")
+    (headers ++ cookieHeader).foreach((name, value) => request.header(name, value))
+    client.send(request.build(), HttpResponse.BodyHandlers.ofString())
   }
 
   private def cookieHeader: Seq[(String, String)] =

@@ -1,7 +1,8 @@
 package com.anjunar.scalaee.remote.internal
 
 import com.anjunar.scalaee.property.Subscription
-import com.anjunar.scalaee.remote.{PageRequest, RemotePages, RemoteScope}
+import com.anjunar.scalaee.remote.{PageRequest, RemoteFiles, RemotePages, RemoteScope}
+import com.anjunar.scalaee.servlet.http.{HttpServletRequest, HttpServletResponse}
 import com.anjunar.scalaee.ui.component.UiErrorHandler
 import com.anjunar.scalaee.ui.remote.{LivePage, RemoteProtocolException}
 
@@ -34,7 +35,18 @@ private[remote] final class RemotePage(val name: String, val owner: Owner, reque
     tellFailure()
   }
 
-  private val live = new LivePage(settings.i18n(request), errors, request.address, scope.environment)
+  private val files = new PageFiles(
+    new PageFiles.Page {
+      def name: String                                  = RemotePage.this.name
+      def run(task: => Unit): Unit                      = RemotePage.this.run(task)
+      def load(address: String): Unit                   = live.download(address)
+      def failed(error: Throwable, where: String): Unit = RemotePage.this.run(errors.handle(error, where))
+    },
+    pages,
+    s"${request.http.contextPath}${RemoteFilter.Prefix}/${settings.name}"
+  )
+
+  private val live: LivePage = new LivePage(settings.i18n(request), errors, request.address, scope.environment)
 
   def isConnected: Boolean = line != null
 
@@ -50,9 +62,14 @@ private[remote] final class RemotePage(val name: String, val owner: Owner, reque
     live.open {
       val content = pages.content(request)
       scope.provide(content)
+      RemoteFiles.FilesContext.provide(files)(using content)
       content
     }
   }
+
+  /** The browser comes for a file of the page's, or brings one. */
+  def give(file: String, request: HttpServletRequest, response: HttpServletResponse): Unit = files.give(file, request, response)
+  def take(file: String, request: HttpServletRequest, response: HttpServletResponse): Unit = files.take(file, request, response)
 
   /** The browser is back, over this connection, and has shown the batches up to `applied`. */
   def goOn(line: RemoteLine, applied: Int): Unit = run(attach(line, applied))
@@ -114,6 +131,7 @@ private[remote] final class RemotePage(val name: String, val owner: Owner, reque
             finally scope.close()
           }
         catch { case error: Throwable => RemoteLog.error(s"$this did not end as it should.", error) }
+        finally files.close()
       }
     }
 
@@ -123,6 +141,7 @@ private[remote] final class RemotePage(val name: String, val owner: Owner, reque
     val busy = busySince
     if (away != 0 && now - away > settings.grace.toNanos) end(RemoteWord.Gone)
     if (!isSignedIn) end(RemoteWord.Login)
+    files.look(now)
     if (busy == 0 || now - busy < settings.busyWarning.toNanos) isReported = false
     else if (!isReported) {
       isReported = true

@@ -22,12 +22,12 @@ private[client] final class ScopePlace(scope: UrlScope, component: AbstractCompo
 
   // The page of a document that is loaded again, or of an entry that the user has just come back to.
   if (ScopePlace.isReturn) positions.want(current)
-  listen(window, "scroll")(_ => positions.keep(current))
-  listen(window, "pagehide") { _ =>
+  listeners.add(window, "scroll")(_ => positions.keep(current))
+  listeners.add(window, "pagehide") { _ =>
     positions.keep(current)
     positions.remember()
   }
-  listen(window, "wheel touchstart pointerdown keydown")(_ => positions.forget())
+  listeners.add(window, "wheel touchstart pointerdown keydown")(_ => positions.forget())
 
   private val document = DocumentHead.current(using component)
   private val head     = if (document.isEmpty) null else document.get.handle(component)

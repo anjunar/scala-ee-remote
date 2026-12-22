@@ -24,15 +24,15 @@ private[client] final class WindowPlace extends Place(WindowPlace.shownAddress) 
 
   history.scrollRestoration = "manual"
   if (entry.isEmpty) name(shownAddress) else positions.want(entry)
-  listen(window, "popstate")(_ => arrive())
+  listeners.add(window, "popstate")(_ => arrive())
   // By the time the browser says that it is at another entry, it may have scrolled there.
-  listen(window, "scroll")(_ => positions.keep(entry))
-  listen(window, "pagehide") { _ =>
+  listeners.add(window, "scroll")(_ => positions.keep(entry))
+  listeners.add(window, "pagehide") { _ =>
     positions.keep(entry)
     positions.remember()
   }
   // The user scrolls, and knows better.
-  listen(window, "wheel touchstart pointerdown keydown")(_ => positions.forget())
+  listeners.add(window, "wheel touchstart pointerdown keydown")(_ => positions.forget())
 
   // --- the history ------------------------------------------------------------------------------------------------------
 
