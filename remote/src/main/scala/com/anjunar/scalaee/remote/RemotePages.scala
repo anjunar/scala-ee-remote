@@ -76,9 +76,10 @@ final class RemotePages private[remote] (
       "styles"  -> s"${request.contextPath}${RemoteFilter.Prefix}/${PlayerFiles.styles.name}",
       "ticket"  -> tickets.issue(owner),
       "latency" -> settings.latency.toMillis.toInt,
+      "most"    -> settings.maxMessageSize,
       "texts"   -> Map(
         "lost" -> texts.lost, "failed" -> texts.failed, "gone" -> texts.gone, "broken" -> texts.broken, "login" -> texts.login,
-        "limit" -> texts.limit, "reload" -> texts.reload, "lostEntries" -> texts.lostEntries, "openEntries" -> texts.openEntries
+        "limit" -> texts.limit, "large" -> texts.large, "reload" -> texts.reload, "lostEntries" -> texts.lostEntries, "openEntries" -> texts.openEntries
       )
     )
   }

@@ -1,7 +1,7 @@
 package com.anjunar.scalaee.remote.internal
 
 import com.anjunar.scalaee.property.Subscription
-import com.anjunar.scalaee.remote.{PageRequest, Remote, RemoteFiles, RemotePages, RemoteScope}
+import com.anjunar.scalaee.remote.{IslandCode, PageRequest, Remote, RemoteFiles, RemotePages, RemoteScope}
 import com.anjunar.scalaee.servlet.http.{HttpServletRequest, HttpServletResponse}
 import com.anjunar.scalaee.ui.component.UiErrorHandler
 import com.anjunar.scalaee.ui.forms.FormMemory
@@ -60,7 +60,8 @@ private[remote] final class RemotePage(
     s"${request.http.contextPath}${RemoteFilter.Prefix}/${settings.name}"
   )
 
-  private val live: LivePage = new LivePage(settings.i18n(request), errors, request.address, scope.environment, () => keeper.settled())
+  private val live: LivePage =
+    new LivePage(settings.i18n(request), errors, request.address, scope.environment, () => keeper.settled(), settings.maxMessageSize)
 
   private val memory = new PageMemory(before.entries, before.isTold)
   private val keeper =
@@ -82,6 +83,7 @@ private[remote] final class RemotePage(
       scope.provide(content)
       RemoteFiles.FilesContext.provide(files)(using content)
       Remote.PageContext.provide(this)(using content)
+      IslandCode.Served.provide(IslandCode.around(request.http.contextPath, settings.islands))(using content)
       PageMemory.context.provide(memory)(using content)
       FormMemory.context.provide(pages.forms)(using content)
       content
@@ -126,7 +128,7 @@ private[remote] final class RemotePage(
 
   private def attach(next: RemoteLine, applied: Int): Unit = {
     val welcome = RemoteWord(RemoteWord.Welcome, "page" -> name)
-    next.send((if (before.isLost && applied == 0) RemoteWord(RemoteWord.Welcome, "page" -> name, "lost" -> "yes") else welcome).text)
+    next.send((if (before.lost.nonEmpty && applied == 0) RemoteWord(RemoteWord.Welcome, "page" -> name, "lost" -> before.lost) else welcome).text)
     keeper.again()
     try {
       connection = live.connect(applied)(batch => send(next, batch))
@@ -264,11 +266,11 @@ private[remote] object RemotePage {
     *
     * @param entries  what that one had to keep
     * @param isKept   whether the browser has something of it
-    * @param isLost   whether that is of no use any more
+    * @param lost     `RemoteWord.AllOfIt` if that is of no use any more, `RemoteWord.SomeOfIt` if it is not all there was
     * @param isTold   whether the user is told what is back: not where the browser has shown the page before all the time
     * @param isHidden whether the browser shows the page behind something else
     */
-  final case class Before(entries: Seq[(String, String)], isKept: Boolean, isLost: Boolean, isTold: Boolean, isHidden: Boolean)
+  final case class Before(entries: Seq[(String, String)], isKept: Boolean, lost: String, isTold: Boolean, isHidden: Boolean)
 
   /** The characters that may wait for the page's thread. */
   final val MaxWaiting = 1024 * 1024

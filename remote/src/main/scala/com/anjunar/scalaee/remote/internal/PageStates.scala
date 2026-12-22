@@ -12,8 +12,10 @@ import javax.crypto.{Cipher, Mac}
 import javax.crypto.spec.{GCMParameterSpec, SecretKeySpec}
 import scala.concurrent.duration.FiniteDuration
 
-/** What a page was when it ended: where its browser was, and what it remembers (docs/ARCHITECTURE.md 5.4). */
-private[remote] final case class PageState(address: String, entries: Seq[(String, String)])
+/** What a page was when it ended: where its browser was, and what it remembers (docs/ARCHITECTURE.md 5.4); `isAll` is false
+  * if that would have been too much.
+  */
+private[remote] final case class PageState(address: String, entries: Seq[(String, String)], isAll: Boolean = true)
 
 /** Writes the state of a page for its browser to keep, and reads it when it is back. The browser cannot read it, change it
   * or use it for somebody else: it is encrypted, for this application and this user, and good for a while only.
@@ -42,6 +44,7 @@ private[remote] final class PageStates(
       out.writeLong(now() + lifetime.toMillis)
       writeText(out, user.fold("-")("+" + _))
       writeText(out, state.address)
+      out.writeBoolean(state.isAll)
       out.writeInt(state.entries.size)
       state.entries.foreach { (name, value) => writeText(out, name); writeText(out, value) }
       out.close()
@@ -80,7 +83,8 @@ private[remote] final class PageStates(
       else if (until <= now()) Reading.Lost
       else {
         val address = textFrom(in)
-        Reading.Found(PageState(address, Seq.fill(in.readInt())(textFrom(in) -> textFrom(in))))
+        val isAll   = in.readBoolean()
+        Reading.Found(PageState(address, Seq.fill(in.readInt())(textFrom(in) -> textFrom(in)), isAll))
       }
     } catch { case _: IOException => Reading.Lost }
 
@@ -105,7 +109,7 @@ private[remote] object PageStates {
     case Lost
   }
 
-  private final val Version: Byte = 1
+  private final val Version: Byte = 2
   private final val SaltLength    = 16
   private final val NonceLength   = 12
 

@@ -18,6 +18,7 @@ final class RemoteSocket {
     line = new RemoteLine(session, caller)
   }
 
+  // One of the browser's parts, whose characters may have three bytes.
   @OnMessage(maxMessageSize = 524288)
   def received(message: String): Unit = if (line != null) line.nn.received(message)
 
@@ -61,12 +62,42 @@ private[remote] final class RemoteLine(session: Session, caller: RemoteHandshake
   @volatile private var isClosed              = false
   private var allowance: Double               = 2.0 * settings.maxMessagesPerSecond
   private var counted                         = opened
+  private var parts: java.lang.StringBuilder | Null = null // of a message that is longer than one of the socket's
 
   pages.add(this)
 
   def received(message: String): Unit = if (!isOver) {
     slowDown()
-    if (RemoteWord.isPage(message)) {
+    if (message.startsWith(RemoteWord.Part)) {
+      add(message)
+      // The browser waits for an answer, and the whole may take long on a slow line.
+      if (!isOver) send(RemoteWord.Pong)
+    } else if (message.startsWith(RemoteWord.LastPart)) {
+      add(message)
+      val whole = parts
+      parts = null
+      if (!isOver) take(whole.toString)
+    } else if (parts != null) refuse("a message among the parts of another")
+    else take(message)
+  }
+
+  private def add(part: String): Unit = {
+    if (parts == null) parts = new java.lang.StringBuilder
+    if (isShort(parts.nn.length + part.length)) { val _ = parts.nn.append(part, 1, part.length) }
+  }
+
+  private def isShort(length: Int): Boolean = {
+    val isShort = length <= settings.maxMessageSize
+    if (!isShort) {
+      RemoteLog.warning(s"A browser says more to the application '${settings.name}' than ${settings.maxMessageSize} characters at once, and its page ends.")
+      if (page == null) goodbye(RemoteWord.Large) else page.nn.end(RemoteWord.Large)
+    }
+    isShort
+  }
+
+  private def take(message: String): Unit =
+    if (!isShort(message.length)) ()
+    else if (RemoteWord.isPage(message)) {
       if (page == null) refuse("a page's message before the hello") else page.nn.take(message, this)
     } else {
       val word = RemoteWord.parse(message)
@@ -79,7 +110,6 @@ private[remote] final class RemoteLine(session: Session, caller: RemoteHandshake
         case _                                => refuse("a word that does not belong here")
       }
     }
-  }
 
   /** Whether the connection has ended, before `RemotePage.leave` hears of it. */
   def isGone: Boolean = isClosed
@@ -154,12 +184,12 @@ private[remote] final class RemoteLine(session: Session, caller: RemoteHandshake
   private def before(hello: RemoteWord, address: String, isHidden: Boolean): RemotePage.Before = {
     val state = hello("state")
     val read  = if (state.isEmpty) PageStates.Reading.Foreign else pages.states.read(state, caller.owner.user)
-    val (entries, isLost) = read match {
-      case PageStates.Reading.Found(state) if state.address == PageRequest.path(address) => (state.entries, false)
-      case PageStates.Reading.Lost                                                       => (Nil, true)
-      case _                                                                             => (Nil, false)
+    val (entries, lost) = read match {
+      case PageStates.Reading.Found(state) if state.address == PageRequest.path(address) => (state.entries, if (state.isAll) "" else RemoteWord.SomeOfIt)
+      case PageStates.Reading.Lost                                                       => (Nil, RemoteWord.AllOfIt)
+      case _                                                                             => (Nil, "")
     }
-    RemotePage.Before(entries, isKept = state.nonEmpty, isLost, isTold = hello("page").isEmpty, isHidden)
+    RemotePage.Before(entries, isKept = state.nonEmpty, lost, isTold = hello("page").isEmpty, isHidden)
   }
 
   private def read(hello: RemoteWord): Option[PageRequest] = {

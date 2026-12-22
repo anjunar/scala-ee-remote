@@ -88,6 +88,15 @@ final class RemoteSettings {
   /** What a browser may say in a second, on the average. One that says more is heard later. */
   var maxMessagesPerSecond: Int = 200
 
+  /** The characters that a browser may say at once, and that a text may have which a user enters: 4 Mi, and not less than
+    * the state of a page. What is longer ends the page. A document with its pictures in it is long; they belong into a
+    * store of the application's.
+    */
+  var maxMessageSize: Int = 4 * 1024 * 1024
+
+  /** What fills the islands of the pages in the browser. */
+  var islands: Seq[IslandCode] = Seq.empty
+
   /** The bytes of a file that a user sends, for a `FileUpload` that does not say otherwise. The deployment's
     * `maxEntitySize` is a limit as well.
     */
@@ -151,6 +160,8 @@ final class RemoteSettings {
   def setMaxPages(pages: Int): RemoteSettings                              = { maxPages = pages; this }
   def setMaxNodes(nodes: Int): RemoteSettings                              = { maxNodes = nodes; this }
   def setMaxMessagesPerSecond(messages: Int): RemoteSettings               = { maxMessagesPerSecond = messages; this }
+  def setMaxMessageSize(characters: Int): RemoteSettings                   = { maxMessageSize = characters; this }
+  def addIslands(codes: IslandCode*): RemoteSettings                       = { islands = islands ++ codes.filterNot(islands.contains); this }
   def setMaxFileSize(bytes: Long): RemoteSettings                          = { maxFileSize = bytes; this }
   def setMaxFilesSize(bytes: Long): RemoteSettings                         = { maxFilesSize = bytes; this }
   def setDirectory(directory: Path): RemoteSettings                        = { this.directory = Some(directory); this }
@@ -170,8 +181,9 @@ final class RemoteSettings {
     require(maxPages > 0 && maxPagesPerSession > 0 && maxNodes > 0 && maxMessagesPerSecond > 0, "A limit is 1 at least.")
     require(maxFileSize > 0 && maxFilesSize > 0, "A limit is 1 at least.")
     require(hiddenFor > Duration.Zero && idleFor > Duration.Zero && stateLifetime > Duration.Zero, "A time cannot be negative.")
-    // The browser sends it with its first message, and the endpoint takes 512 KiB.
-    require(maxStateSize > 0 && maxStateSize <= 400 * 1024, "The state of a page has 400 KiB at most.")
+    require(maxStateSize > 0 && maxStateSize <= 1024 * 1024, "The state of a page has 1 MiB at most; a browser keeps no more.")
+    // The browser says more than the state in its first message.
+    require(maxMessageSize >= maxStateSize + 64 * 1024, "A browser has to be allowed to say the state of a page: RemoteSettings.setMaxMessageSize.")
     require(secrets.forall(_.length >= PageStates.SecretLength), s"A secret has ${PageStates.SecretLength} characters at least.")
     require(formMapper.validator.isEmpty, "The mapper of the forms must not validate: what is entered in a form is not complete yet.")
   }

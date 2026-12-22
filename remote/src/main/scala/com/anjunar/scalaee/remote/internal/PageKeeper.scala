@@ -67,7 +67,8 @@ private[remote] final class PageKeeper(
       val state   = PageState(if (entries.isEmpty) "" else now, entries)
       if (!known.contains(state)) {
         known = Some(state)
-        page.tell(RemoteWord(RemoteWord.State, "data" -> sealing(state)))
+        val (text, isAll) = sealing(state)
+        page.tell(if (isAll) RemoteWord(RemoteWord.State, "data" -> text) else RemoteWord(RemoteWord.State, "data" -> text, "lost" -> RemoteWord.SomeOfIt))
       }
     } catch {
       case NonFatal(error) =>
@@ -78,19 +79,21 @@ private[remote] final class PageKeeper(
     pause = math.max(Pause, (takenAt - begin) * MostOfTime)
   }
 
-  /** The largest entries stay out until the others fit. */
-  private def sealing(state: PageState): String =
-    if (state.entries.isEmpty) ""
+  /** The largest entries stay out until the others fit. The browser hears of it: what it still shows of them itself is
+    * the only thing that is left then.
+    */
+  private def sealing(state: PageState): (String, Boolean) =
+    if (state.entries.isEmpty && state.isAll) ("", true)
     else {
       val text = sealer.seal(state)
-      if (text.length <= settings.maxStateSize) text
+      if (text.length <= settings.maxStateSize || state.entries.isEmpty) (text, state.isAll)
       else {
         val largest = state.entries.maxBy(_._2.length)
         if (!isWarned) {
           isWarned = true
-          RemoteLog.warning(s"$page has more to keep than ${settings.maxStateSize} characters. '${largest._1.takeWhile(_ >= ' ')}' would be lost with it.")
+          RemoteLog.warning(s"$page has more to keep than ${settings.maxStateSize} characters. '${largest._1.takeWhile(_ >= ' ')}' is lost with it, unless its browser still shows it.")
         }
-        sealing(state.copy(entries = state.entries.filter(_ ne largest)))
+        sealing(state.copy(entries = state.entries.filter(_ ne largest), isAll = false))
       }
     }
 }

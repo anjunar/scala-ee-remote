@@ -164,12 +164,30 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
     say(new RemoteWord(RemoteWord.Hello, values).text)
   }
 
-  private def say(message: String): Unit = {
-    val to = socket
-    delayed(if (to != null && (to eq socket) && isOpen) to.send(message))
-    // Somebody who does not answer may be gone, and the network does not say so.
-    if (silence == 0) silence = later(ProbeAfter)(probe())
+  private def say(message: String): Unit = if (!isOver) {
+    // The server would end the page for it, and the user would see that later.
+    if (start != null && message.length > start.nn.most) end(RemoteWord.Large)
+    else {
+      val to = socket
+      delayed(if (to != null && (to eq socket) && isOpen) send(to, message))
+      // Somebody who does not answer may be gone, and the network does not say so.
+      if (silence == 0) silence = later(ProbeAfter)(probe())
+    }
   }
+
+  /** Sends a message, a long one in parts: each is answered, so that a slow network is not taken for a dead one. */
+  private def send(to: dom.WebSocket, message: String): Unit =
+    if (message.length <= RemoteWord.PartLength) to.send(message)
+    else {
+      var from = 0
+      while (from < message.length) {
+        var until = math.min(from + RemoteWord.PartLength, message.length)
+        // The two halves of a character stay together.
+        if (until < message.length && Character.isHighSurrogate(message.charAt(until - 1))) until -= 1
+        to.send((if (until < message.length) RemoteWord.Part else RemoteWord.LastPart) + message.substring(from, until))
+        from = until
+      }
+    }
 
   private def delayed(task: => Unit): Unit = {
     val latency = if (start == null) 0 else start.nn.latency
@@ -237,10 +255,10 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
     else {
       val word = RemoteWord.parse(message)
       word.word match {
-        case RemoteWord.Welcome => goOn(word("page"), word("lost").nonEmpty)
+        case RemoteWord.Welcome => goOn(word("page"), word("lost"))
         case RemoteWord.State   =>
           keep(word("data"))
-          view.keep()
+          view.keep(isAll = word("lost").isEmpty)
         case RemoteWord.Left    => notice.show(text("openEntries"), null, EntriesShown)
         case RemoteWord.Failed  => notice.show(text("failed"), null, FailureShown)
         case RemoteWord.Goodbye => part(word("reason"))
@@ -249,10 +267,11 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
     }
   }
 
-  private def goOn(name: String, isLost: Boolean): Unit = {
+  private def goOn(name: String, lost: String): Unit = {
     if (name != page) {
-      if (page.nonEmpty) renew(isLost)
-      this.isLost = isLost
+      if (page.nonEmpty) renew(lost == RemoteWord.AllOfIt)
+      // What was too much to be kept is still here, if the page is.
+      isLost = lost == RemoteWord.AllOfIt || lost.nonEmpty && page.isEmpty
       openedAt = js.Date.now()
     }
     page = name
@@ -364,9 +383,9 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
     state("over")
     host.setAttribute("data-remote-reason", reason)
     val about = reason match {
-      case RemoteWord.Login | RemoteWord.Limit | RemoteWord.Broken => reason
-      case RemoteWord.Protocol                                     => "broken"
-      case _                                                       => "gone"
+      case RemoteWord.Login | RemoteWord.Limit | RemoteWord.Large | RemoteWord.Broken => reason
+      case RemoteWord.Protocol                                                        => "broken"
+      case _                                                                          => "gone"
     }
     notice.show(text(about), text("reload"))
   }
@@ -461,6 +480,7 @@ object RemoteClient {
     val styles: String
     val ticket: String
     val latency: Int
+    val most: Int
     val texts: js.Object
   }
 

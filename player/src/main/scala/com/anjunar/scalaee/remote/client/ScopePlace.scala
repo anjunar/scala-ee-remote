@@ -62,7 +62,7 @@ private[client] final class ScopePlace(scope: UrlScope, component: AbstractCompo
   override def shown(isThere: Boolean): Unit = if (isThere) positions.restore()
 
   override def describe(entries: List[HeadEntry], attributes: List[(String, String)]): Unit =
-    if (head != null) head.set(entries*)
+    if (head == null) super.describe(entries, attributes) else head.set(entries*)
 }
 
 private object ScopePlace {

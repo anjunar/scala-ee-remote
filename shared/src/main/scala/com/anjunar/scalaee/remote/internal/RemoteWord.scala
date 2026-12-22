@@ -7,14 +7,19 @@ package com.anjunar.scalaee.remote.internal
   *     `hidden`; one that comes back says which `page` it shows and the last batch it has `applied`, and has the `state`
   *     that a page left here
   *   - `welcome`, the answer: the `page`'s name, a secret of this browser window's. It is another one than the hello's if
-  *     the server has no such page any more and has built it again; `lost` says that the hello's `state` was of no use
-  *   - `state`: its `data` is what the browser has to keep of the page for the next one, or nothing if there is none
+  *     the server has no such page any more and has built it again; `lost` says that `all` of the hello's `state` was of
+  *     no use, or that `some` of what there was had not been in it
+  *   - `state`: its `data` is what the browser has to keep of the page for the next one, or nothing if there is none;
+  *     `lost` says that `some` of it was too much
   *   - `left`: of what the user had entered, something has no form on the page as it is now
   *   - `hidden` and `visible`: what became of the page's tab
   *   - `ping` and `pong`: whether the connection still carries anything
   *   - `failed`: something the user did has not worked, and the page goes on
   *   - `bye`: the browser leaves the page for good
   *   - `goodbye`, the server's last: the `reason`, one of those below
+  *
+  * A message of the browser's that is longer than [[RemoteWord.PartLength]] goes in parts, one right after the other: each
+  * has a `+` before it and the last one a `=`. The server answers a part with a `pong`.
   */
 private[remote] final class RemoteWord(val word: String, val values: List[(String, String)]) {
 
@@ -45,6 +50,16 @@ private[remote] object RemoteWord {
   final val Bye     = "bye"
   final val Goodbye = "goodbye"
 
+  // What of a page's state is lost.
+  final val AllOfIt  = "all"
+  final val SomeOfIt = "some"
+
+  final val Part     = "+"
+  final val LastPart = "="
+
+  /** The characters of a part. The server's endpoint takes 512 KiB, and each may have three bytes. */
+  final val PartLength = 128 * 1024
+
   /** The ticket is too old or from another server: the browser gets another one and tries again. */
   final val Ticket = "ticket"
 
@@ -65,6 +80,9 @@ private[remote] object RemoteWord {
 
   /** There are too many pages, or this one became too large. */
   final val Limit = "limit"
+
+  /** The browser has more to say at once than the application takes. */
+  final val Large = "large"
 
   /** Nobody is signed in any more. */
   final val Login = "login"

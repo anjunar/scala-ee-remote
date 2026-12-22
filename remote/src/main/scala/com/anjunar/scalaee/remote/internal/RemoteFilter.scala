@@ -14,12 +14,19 @@ import scala.collection.immutable.ListMap
   */
 private[remote] final class RemoteFilter extends HttpFilter {
   private var applications = ListMap.empty[String, RemotePages]
+  private var files        = Seq(PlayerFiles.player, PlayerFiles.styles)
   private var hasSocket    = false
 
   def add(info: DeploymentInfo, pages: RemotePages): Unit = {
     val name = pages.settings.name
     require(!applications.contains(name), s"Two remote applications of a deployment are named '$name'; RemoteSettings.setName tells them apart.")
     applications = applications.updated(name, pages)
+    pages.settings.islands.foreach { code =>
+      // Two applications may have the same ones, and none another's under its name.
+      val others = applications.values.flatMap(_.settings.islands).filter(other => other.name == code.name && (other ne code))
+      require(others.isEmpty, s"The deployment has two codes of islands with the name '${code.name}'.")
+      files = files ++ code.files.filterNot(files.contains)
+    }
     pages.settings.webSockets match {
       case Some(own) =>
         requireNoSocket(info)
@@ -43,7 +50,11 @@ private[remote] final class RemoteFilter extends HttpFilter {
   override protected def doFilter(request: HttpServletRequest, response: HttpServletResponse, chain: FilterChain): Unit = {
     val path = (request.servletPath + request.pathInfo.getOrElse("")).stripPrefix(RemoteFilter.Prefix).stripPrefix("/")
     path.split('/') match {
-      case Array(file)           => PlayerFiles.serve(file, request, response)
+      case Array(asked)          =>
+        files.find(_.isMeant(asked)) match {
+          case Some(file) => file.serve(asked, request, response)
+          case None       => response.sendError(HttpServletResponse.SC_NOT_FOUND)
+        }
       case Array(name, "start")  => serving(name, request, response)(sendStart(_, _, request, response))
       case Array(name, "alive")  =>
         // Whoever asks has a session, and that he asked is what it is for: a WebSocket's messages do not count for it.

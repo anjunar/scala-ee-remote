@@ -38,7 +38,16 @@ private[client] class Place(start: String) extends PageFrame {
   def scrollTo(element: HostElement | Null): Unit =
     if (element != null) DomNodes.raw(element).asInstanceOf[js.Dynamic].scrollIntoView()
 
-  def describe(entries: List[HeadEntry], attributes: List[(String, String)]): Unit = ()
+  /** The document is somebody else's, but what an island of the page needs has to be there, and stays. */
+  def describe(entries: List[HeadEntry], attributes: List[(String, String)]): Unit = entries.foreach { entry =>
+    val isCode = entry.key.startsWith("module:") || entry.key.startsWith("stylesheet:")
+    if (isCode && !Place.loaded.contains(entry.key)) {
+      Place.loaded ::= entry.key
+      val element = dom.document.createElement(entry.tagName)
+      entry.attributes.foreach((name, value) => element.setAttribute(name, value))
+      val _ = dom.document.head.appendChild(element)
+    }
+  }
 
   /** As a click on a link that saves: a frame or a window would show what goes wrong in place of the page. */
   def download(address: String): Unit = {
@@ -63,4 +72,8 @@ private[client] class Place(start: String) extends PageFrame {
     isClosed = true
     listeners.close()
   }
+}
+
+private object Place {
+  private var loaded = List.empty[String] // the keys of what the places of this document have loaded
 }
