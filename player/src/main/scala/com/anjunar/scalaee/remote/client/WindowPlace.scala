@@ -54,10 +54,10 @@ private[client] final class WindowPlace extends Place(WindowPlace.shownAddress) 
   override def navigate(address: String, replaces: Boolean): Unit = {
     val from = current
     current = address
+    if (!replaces) positions.keep(entry)
     positions.forget()
     if (replaces) history.replaceState(stateOf(entry, state("from")), "", address)
     else {
-      positions.keep(entry)
       entry = freshName()
       history.pushState(stateOf(entry, from), "", address)
       positions.keep(entry)
@@ -78,7 +78,10 @@ private[client] final class WindowPlace extends Place(WindowPlace.shownAddress) 
     isLeaving = false
     entry = state("remote")
     // A link to a place of the page made it, and the browser has scrolled there.
-    if (entry.isEmpty) name(address) else positions.want(entry)
+    if (entry.isEmpty) {
+      positions.forget()
+      name(address)
+    } else positions.want(entry)
     if (address != current) {
       current = address
       moved(address)

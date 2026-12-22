@@ -31,12 +31,16 @@ private[client] final class Positions(around: dom.Element | Null, storage: Strin
       overflow == "auto" || overflow == "scroll"
     }
 
+  /** Keeps the place under `name`. On the way back to one it is still that one: what the browser says until then is how far
+    * a page can be scrolled that is not all there.
+    */
   def keep(name: String): Unit = {
     val inner = scroller
     // The name moves to the end: the first ones go first.
     js.special.delete(kept, name)
     kept.updateDynamic(name)(
-      js.Array(dom.window.scrollX, dom.window.scrollY, if (inner == null) 0.0 else inner.scrollTop.asInstanceOf[Double])
+      if (wanted.isDefined && js.Date.now() <= until) wanted.get
+      else js.Array(dom.window.scrollX, dom.window.scrollY, if (inner == null) 0.0 else inner.scrollTop.asInstanceOf[Double])
     )
     val names = js.Object.keys(kept.asInstanceOf[js.Object])
     if (names.length > MostNames) js.special.delete(kept, names(0))

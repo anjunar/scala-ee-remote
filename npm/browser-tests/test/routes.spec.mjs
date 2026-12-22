@@ -136,6 +136,35 @@ for (const [where, base] of [['in its own window', '/open/routes'], ['within an 
     await expect(page.locator('#address')).toHaveText(base + '/list');
   });
 
+for (const [where, base] of [['in its own window', '/open/routes'], ['within an application of the browser\'s', '/shell/routes']])
+  test(`who goes back and at once forward again finds the list as it was: ${where}`, async ({ page }) => {
+    await open(page, base + '/list');
+    await page.locator('#row-150').scrollIntoViewIfNeeded();
+    const before = await scrolled(page);
+    expect(before).toBeGreaterThan(1000);
+    await page.locator('#row-150').click();
+    await heading(page, 'Row 150');
+    // Faster than the browser tells of its scrolling, and once before the list is there.
+    await page.evaluate(async () => {
+      const until = is => new Promise(done => { const look = () => is() ? done() : setTimeout(look); look(); });
+      const shows = text => document.querySelector('h1').textContent === text;
+      for (let round = 0; round < 5; round++) {
+        history.back();
+        await until(() => shows('List') && scrollY > 1000);
+        history.forward();
+        await until(() => shows('Row 150'));
+      }
+      history.back();
+      await until(() => location.pathname.endsWith('/list'));
+      history.forward();
+      await until(() => location.pathname.endsWith('/150'));
+    });
+    await heading(page, 'Row 150');
+    await page.goBack();
+    await heading(page, 'List');
+    await expect.poll(() => scrolled(page)).toBe(before);
+  });
+
 test('an application whose content scrolls and not the window', async ({ page }) => {
   await open(page, '/shell/routes/list');
   await page.addStyleTag({ content: '#shell-content { height: 300px; overflow: auto; }' });
