@@ -22,7 +22,10 @@ async function open(page, net, path = '/open') {
 
 test('a page opens, answers, and says nothing by itself', async ({ page, net }) => {
   const errors = [];
-  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  // The site has no icon, and one of the browsers asks for it.
+  page.on('console', message => {
+    if (message.type() === 'error' && !message.location().url.endsWith('/favicon.ico')) errors.push(`${message.text()} ${message.location().url}`);
+  });
   page.on('pageerror', error => errors.push(String(error)));
   await open(page, net, '/open/desk?day=today');
   await expect(page.locator('#about')).toContainText('/open/desk?day=today en ');

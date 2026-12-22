@@ -71,8 +71,8 @@ lazy val player = project
     Compile / unmanagedResourceDirectories += baseDirectory.value / "src" / "main" / "css"
   )
 
-/** The program in the server's JAR, a classic script. The Closure compiler makes it small, 25 KiB with gzip. Scala.js will
-  * drop it one day; without it the program has 45 KiB, which is within the budget as well (B-R1).
+/** The program in the server's JAR, a classic script. The Closure compiler makes it small, 19 KiB with gzip. Scala.js will
+  * drop it one day; without it the program has 36 KiB, which is within the budget as well (B-R1).
   */
 lazy val playerApp = project
   .in(file("player-app"))
