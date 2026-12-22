@@ -19,7 +19,7 @@ Scala 3. The family's entry on GitHub, with a link to every library: [anjunar/sc
 libraryDependencies += "com.anjunar" %% "scala-ee-remote" % "0.9.0-SNAPSHOT"
 ```
 
-It brings Scala EE UI, Scala EE Servlet and Scala EE WebSocket. The browser's part is in its JAR, 19 KiB with gzip. It needs
+It brings Scala EE UI, Scala EE Servlet and Scala EE WebSocket. The browser's part is in its JAR, 22 KiB with gzip. It needs
 sbt 2.1 and Scala 3.9.0 or later; the family is built and checked on JDK 25.
 
 ## A first example
@@ -62,6 +62,38 @@ What a page has to do itself: check, at each action, that the user may do it, si
 beforehand what the browser is to do with an event, `on("submit", EventRule.prevent) { … }`: when a handler on the server
 hears of it, it is too late for `preventDefault()`.
 
+## Addresses, services and files
+
+A page's own router works as in the browser: links, Back and Forward, the title, how far the list was scrolled.
+
+```scala
+Router.navigate("/customers/42")
+Router.back("/customers")            // after saving: to the list as it was searched and scrolled
+```
+
+With `scala-ee-remote-cdi` a page injects the application's services. They run where the page runs, so each has to ask
+itself whether the user may do what it does:
+
+```scala
+libraryDependencies += "com.anjunar" %% "scala-ee-remote-cdi" % "0.9.0-SNAPSHOT"
+
+Remote.install(info, RemoteSettings().setScopes(RemoteCdi(container)))(page => new Customers)
+
+inject[CustomerService].save(customer)
+```
+
+Request-scoped beans live as long as the page, which can be hours. A service begins its transaction in the call.
+
+Files go over HTTP beside the page:
+
+```scala
+RemoteFiles.current.download("customers.csv", "text/csv", bytes)
+
+fileUpload(file => customers.read(file.inputStream)) { accept(".csv", "text/csv"); maxSize(2 * 1024 * 1024) }
+```
+
+A user who works in a page stays signed in, and one who does nothing is signed out as elsewhere. Signing out ends all pages.
+
 ## Settings
 
 ```scala
@@ -86,14 +118,23 @@ libraryDependencies += "com.anjunar" %% "scala-ee-remote-player" % "0.9.0-SNAPSH
 remoteView("/_remote/office/start", "/office/customers")
 ```
 
+Without the second argument the page follows the application's router, so that a part of its addresses is the server's:
+
+```scala
+Route.lasting("/office/*")(_ => Future.successful(Route.component(remoteView("/_remote/office/start"))))
+```
+
+An application that is only shown this way needs no documents of its own: `setDocuments(false)`.
+
 ## What there is
 
 | | |
 |---|---|
 | Pages, events, fields, going on after an interruption, limits, the player | works in Chromium, Firefox and WebKit |
 | Tables, forms and most controls of Scala EE UI | work; the keyboard within a table and its editors do not yet |
-| Addresses and navigation within a page, services from CDI, files | next |
-| A page that survives a restart of the server | planned; today the user loads it again |
+| Addresses and navigation, also within an application of the browser's; services from CDI; files there and back | works in the same browsers |
+| Windows and notifications of Scala EE UI | open, close and hold forms; moving and centring them does not work yet |
+| A page that survives a restart of the server | next; today the user loads it again |
 | Measuring, focus and dialogs from the server, parts that run in the browser | planned |
 
 The design, with the reasons for it, is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -103,7 +144,7 @@ The design, with the reasons for it, is in [docs/ARCHITECTURE.md](docs/ARCHITECT
 JDK 25 and sbt 2.1. The browser checks need Node.js and Playwright.
 
 ```
-sbt remoteTests/test                                               the server's end
+sbt remoteTests/testFull                                           the server's end
 sbt "playerCheck; reflectionCheck"                                 the player's size, reflection at run time
 sbt "remoteTests/testServerClasspath; playerTests/fastLinkJS"      then in npm/browser-tests: npx playwright test
 sbt publishAllLocal                                                then in npm/browser-tests: node template.mjs

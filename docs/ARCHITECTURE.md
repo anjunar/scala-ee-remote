@@ -1,13 +1,13 @@
 # Scala EE Remote: architecture
 
-Draft 0.1, 2026-12-22. A member of the Scala EE family: pages of Scala EE UI that run on the server, for a browser that
+Draft 0.2, 2026-12-22. A member of the Scala EE family: pages of Scala EE UI that run on the server, for a browser that
 shows them over a WebSocket. Decided by the owner on 2026-12-22. Ids: decisions `ADR-Rn`, budgets `B-Rn` (the plan's),
 evidence `E-Rn`.
 
-**Status.** The plan's package R3 is built and checked (`docs/evidence/E-R3-runtime-and-player.md`): the document, the
-player in the server's JAR, the endpoint, tickets, going on after an interruption, limits, goodbyes, and the player as a
-component. Not there yet: addresses and navigation, services and files (R4), a page that survives a restart of the server
-(R5), measuring and commands to the browser (R6), parts that run in the browser (R7), the load test and the security review
+**Status.** The plan's packages R3 and R4 are built and checked. R3 (`docs/evidence/E-R3-runtime-and-player.md`): the
+document, the player in the server's JAR, the endpoint, tickets, going on after an interruption, limits, goodbyes, and the
+player as a component. R4 (`docs/evidence/E-R4-navigation-services-files.md`): addresses and the way back, a session that
+lives as long as its user works, services from CDI, files. Not there yet: a page that survives a restart of the server (R5), measuring and commands to the browser (R6), parts that run in the browser (R7), the load test and the security review
 (R8). Nothing is released.
 
 ## 1. Purpose and scope
@@ -48,6 +48,7 @@ while, and a connection has at most one page.
 | Module | Platform | Published | What |
 |---|---|---|---|
 | `remote` | JVM | `scala-ee-remote` | 4, 5 and 7. Its JAR has the linked player |
+| `remote-cdi` | JVM | `scala-ee-remote-cdi` | 7.4, for a deployment with `scala-ee-servlet-cdi` |
 | `player` | Scala.js | `scala-ee-remote-player` | 6, for an application with a client of its own |
 | `player-app` | Scala.js | no | The program that `remote`'s JAR has |
 | `player-tests`, `remote-tests` | | no | The checks |
@@ -55,10 +56,11 @@ while, and a connection has at most one page.
 `shared` holds what both ends say about the connection (5.2) and is a source directory of both. `template` is an
 application of its own.
 
-The player is linked when `remote`'s resources are made, as a classic script. The Closure compiler makes it 19 KiB with gzip;
-Scala.js has deprecated that compiler, and without it the player has 36 KiB. Both are within B-R1, 60 KiB (`playerCheck`).
-Three things keep it small, and undoing one of them is easy to overlook: no `Map` and no `Vector` in what the player
-reaches, no interpolated number that brings the formatter, and texts read from the start as a plain JavaScript object.
+The player is linked when `remote`'s resources are made, as a classic script. The Closure compiler makes it 22 KiB with gzip;
+Scala.js has deprecated that compiler, and without it the player had 36 KiB when it had 19 with it. Both are within B-R1, 60 KiB (`playerCheck`).
+A few things keep it small, and undoing one of them is easy to overlook: no `Map` and no `Vector` in what the player
+reaches, no interpolated number that brings the formatter, no `split`, which brings a regular expression's whole engine
+(7 KiB), and texts read from the start as a plain JavaScript object.
 
 `META-INF/native-image` names the two resources for a GraalVM native image.
 
@@ -73,12 +75,15 @@ descriptions: built before, not changed afterwards.
 | Setting | Default | |
 |---|---|---|
 | `name`, `path` | `app`, `/` | The addresses under `/_remote`, and where the pages are |
+| `documents` | yes | Whether the application has documents of its own (6.5) |
 | `user`, `anonymous` | `remoteUser`, no | Who somebody is, and whether a page opens for nobody in particular (7) |
 | `grace` | 60 s | How long a page waits for its browser |
 | `maxPagesPerSession`, `maxPages`, `maxNodes` | 20, 10 000, 50 000 | 7.3 |
 | `maxMessagesPerSecond` | 200 | On the average, twice as many at once. More is read later, not refused |
 | `busyWarning` | 10 s | 5.3 |
 | `document`, `title`, `styles` | | 4.3 |
+| `scopes` | none | What the pages run in besides, CDI for one (7.4) |
+| `maxFileSize`, `maxFilesSize`, `directory` | 10 MiB, 100 MiB, the system's | 7.5 |
 | `i18n`, `texts` | | The page's texts by language, and the player's own (6.4) |
 | `errors` | the log | What takes a failure in a page |
 | `latency` | 0 | For development: everything takes this long there and back |
@@ -89,8 +94,17 @@ What cannot be is refused by `install`, with what to do instead: a name twice, e
 ### 4.2 What a page is opened for
 
 `content` gets a `PageRequest`: the address, language, time zone and window size, which the browser says of itself, and the
-user and the HTTP session, which the server knows. The address is checked to be within the application's path. It runs in
-the page's first turn, on the page's thread; what it throws ends the page with `broken`.
+user and the HTTP session, which the server knows. It runs in the page's first turn, on the page's thread; what it throws
+ends the page with `broken`.
+
+**The address may be any of this server's.** A page within an application of the browser's (6.5) has that one's address, and
+says nothing about a right: whether somebody may see what is there is for the component to ask, as it would for an address
+within `path`.
+
+`PageRequest.http` is the page as a servlet request, for everything that asks one who is there, in which language and on which
+host: the address and the query are the page's, the rest is what the browser sent when it connected. The container's own
+object is over by then, so this one is made of what was read in time. It has no body, begins no session and signs nobody in
+or out, and says so when it is asked to.
 
 ### 4.3 The document
 
@@ -111,6 +125,8 @@ files a prefix of their own, as the template does.
 |---|---|
 | `/_remote/player-<hash>.js`, `.css` | For a year. The name of another version gets the current one with `no-cache`: a document from before an update finds a player |
 | `/_remote/<name>/start` | The start of a page as JSON, `no-store` (5.2) |
+| `/_remote/<name>/alive` | 204, for the session (7.2) |
+| `/_remote/<name>/file/<page>/<file>`, `/upload/<page>/<field>` | 7.5 |
 | `/_remote/<name>/socket` | The WebSocket; 426 for anything else |
 
 One filter serves the deployment. For the handshake it finds out who calls, puts that on the thread, and lets the request
@@ -153,7 +169,7 @@ others are words about the connection: the word, and a line `name: value` for ea
 | `login` | The session has ended | Says so |
 | `broken`, `protocol` | The page cannot go on; the message was none | Says so |
 
-The version is the words' and the page's messages' together, `1.1`. A `hello` of another version gets `goodbye version` and
+The version is the words' and the page's messages' together, `1.2`. A `hello` of another version gets `goodbye version` and
 is not read further.
 
 **They are lines and not JSON.** `hello` is what a stranger says first, and lines are read in ten lines of code that both ends
@@ -227,7 +243,30 @@ because they are for when there is no server. The style sheet has custom propert
 ### 6.5 A remote page in a page of the browser's
 
 `remoteView("/_remote/app/start", "/app/customers")` in `scala-ee-remote-player` is a component like others. It asks for its
-start by itself, opens the page when it is mounted and says `bye` when it is unmounted.
+start by itself, opens the page when it is mounted and says `bye` when it is unmounted. That page has an address of its own,
+which is nobody else's business.
+
+**Without an address it follows the application around it**: `Route.lasting("/crm/*")(_ => … remoteView("/_remote/app/start"))`.
+There are two routers then and one address. The application's owns the history: it tells the page where the user has gone, and
+where the page goes the application's router goes. The page's entries for the head go into the application's
+`DocumentHead` and leave it with the page. The route has to last, or each address would open another page.
+
+Such an application needs no documents of its own. `setDocuments(false)` leaves all addresses to the server around it.
+
+### 6.6 Addresses and the way back
+
+What a page says of its address, its scrolling and the head is Scala EE UI's (its ARCHITECTURE 16.5). The player has three
+places for a page: the window (`WindowPlace`), a route of an application around it (`ScopePlace`), and a corner of a page
+(`Place`), where an address moves nothing but the page.
+
+**Back is where the user was, scrolled as it was.** A browser restores that by itself when the document is there at once. Here
+the page comes over the network and its lists later still. So the player keeps the places itself, by a name that it gives to
+each entry of the history, and goes to the place again whenever the page has changed, until it is as long as it was, for five
+seconds at the most, or until the user scrolls. That holds for an element around the page that scrolls in the window's place,
+and for a document that is loaded again (`sessionStorage`).
+
+**A place in the page is the browser's own way.** `<a href="#here">` makes an entry without the page. The player gives it a
+name and tells the page.
 
 ## 7. Who may do what
 
@@ -248,6 +287,11 @@ belongs to whoever has its name, which is 128 random bits and leaves the server 
 A page ends with its session. `RemotePages.end(session)` and `endUser(user)` are for a logout that keeps the session and for
 a user who is blocked.
 
+**A session lives as long as its user works.** A container counts requests, and what goes over a WebSocket is none: somebody
+who writes for an hour in one page would be signed out in the middle of it. So the player asks for `alive` while its user
+does something, not more often than once in a third of the session's time, or in five minutes if that is shorter. A page that only changes by itself does not
+ask, so that a screen nobody sits at is signed out as everywhere. **ADR-R6.**
+
 **A page keeps what it was opened with.** A user whose rights change has pages with the old ones, unless the page asks, so
 each action checks the rights itself, as a resource of a REST interface does.
 
@@ -265,11 +309,58 @@ each action checks the rights itself, as a resource of a REST interface does.
 What a browser says is a stranger's word. The values of `hello` are checked for their form. An event for an element or a rule
 that is not there does nothing. A number that cannot be ends the page of who sent it, and no other.
 
+### 7.4 Services
+
+A page runs on the server, so it calls a service as a method. What such a service expects around it is the container's, and
+`RemoteScopes` is where the container comes in: it sees the request that the browser connects with, and gives each page a
+scope that every turn of the page runs in, a timer's and a call's answer among them.
+
+`RemoteCdi(container)` of `scala-ee-remote-cdi` does it for CDI. A component injects with `inject[T]`, as elsewhere.
+
+| Beans | Live |
+|---|---|
+| application-scoped | as everywhere |
+| session-scoped | those of the browser's HTTP session, the same that its REST calls see |
+| request-scoped | one of each for a page, from its beginning to its end; the bean `HttpServletRequest` is `PageRequest.http` |
+
+**A page is one long request.** Whatever takes its context for a short one holds what it holds for hours: a database's session
+in a request-scoped bean would. A service that begins its transaction in the call is right. **ADR-R7.**
+
+**An API's contract can be called too**, with the user's own cookies: `RenderRequest` of `scala-ee-ui-rest` takes
+`PageRequest.headers`, as in a server render. Such a call goes through everything that an API has in front of it, filters and
+the check of rights among them, and a direct call goes through none of that: the service has to ask itself. The address to call is the
+one the server knows (`http.localAddr`, `http.localPort`). The `Host` header is the browser's word, and the cookies would go
+where it says.
+
+### 7.5 Files
+
+They go over HTTP and not over the WebSocket, where one file would hold up the page. Each has an address with two random names,
+the page's and its own, and only the page's owner gets an answer.
+
+**To the user**: `RemoteFiles.current.download(name, type, bytes)` in a handler, or with a function that writes while the browser
+loads. That function runs in the browser's request, outside of the page's turn and scope, so that a long export holds up
+nothing. The file is always saved and never shown (`Content-Disposition: attachment`, `nosniff`), since what an application
+hands out may be what a stranger sent in. It is there for five minutes and until it has been loaded whole; one that broke off
+can be asked for again.
+
+**From the user**: `fileUpload(file => …)` is `<input type="file">`. The player sends what is chosen at once, one file after the
+other, with the name in a header, so that no log of addresses has it. The page hears of the progress and gets each file in a
+turn of its own, when it is whole. It lies in `directory` until its field is gone, and `moveTo` keeps it.
+
+| What a file can cost | |
+|---|---|
+| its size | `maxSize` of the field, else `maxFileSize`, and the deployment's `maxEntitySize` in any case |
+| all files of a page | `maxFilesSize` |
+| files offered and not loaded | 20 for a page |
+
+Name and type are the browser's word. A name loses its directory, control characters and those that turn the direction of a
+text. `accept` refuses by name and type and proves nothing about the content.
+
 ## 8. Checks
 
 | Check | What |
 |---|---|
-| `remoteTests/test` | The server's end over real sockets: visitors that keep to the protocol, and others |
+| `remoteTests/testFull` | The server's end over real sockets: visitors that keep to the protocol, and others. sbt 2's `test` leaves out what it takes for unchanged |
 | `npm/browser-tests` | The player and the server in Chromium, Firefox and WebKit, with a network between them that a test cuts, delays or silences |
 | `npm/browser-tests/template.mjs` | The template as somebody gets it: a copy, `sbt run`, a browser |
 | `playerCheck` | B-R1 |
@@ -284,9 +375,14 @@ that is not there does nothing. A number that cannot be ends the page of who sen
 | ADR-R3 | An interruption is not shown for a second, and clicks in it count; afterwards they do not | Locking the page at once, which flickers in every tunnel; or keeping every click, which acts minutes later |
 | ADR-R4 | A page's name lives in the window's memory | `sessionStorage`, which a duplicated tab copies: two tabs would fight for one page |
 | ADR-R5 | The secret for tickets is the process's | A configured one: a page does not survive a restart yet, and a ticket without its page is worth nothing. R5 looks at it again |
+| ADR-R6 | The player asks for `alive` while its user does something | Messages that keep the session alive, for which the container has no operation; or a session as long as its page, which never ends on a screen nobody sits at |
+| ADR-R7 | A page is one request of CDI's | A request for each turn, which would lose a bean's state between two clicks and has no name for what a page keeps |
+| ADR-R8 | The address changes when the page is there | With the click: the line would name what a slow server has not shown |
+| ADR-R9 | Files go over HTTP to random addresses | Over the WebSocket, where they hold up the page; or to a servlet of the application's, which would not know the page |
 
 ## Appendix: revisions
 
 | Draft | Date | |
 |---|---|---|
 | 0.1 | 2026-12-22 | The first: package R3 |
+| 0.2 | 2026-12-22 | Package R4: 4.1, 4.2 and 4.4, `documents`, `scopes`, the files' limits, any address, `PageRequest.http`; 6.5, within an application of the browser's; 6.6, addresses and the way back; 7.2, a session lives as long as its user works; 7.4, services; 7.5, files; ADR-R6 to ADR-R9 |
