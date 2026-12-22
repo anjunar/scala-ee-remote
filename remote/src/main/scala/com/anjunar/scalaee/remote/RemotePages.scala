@@ -1,0 +1,116 @@
+package com.anjunar.scalaee.remote
+
+import com.anjunar.scalaee.remote.internal.*
+import com.anjunar.scalaee.servlet.http.{HttpServletRequest, HttpSession}
+import com.anjunar.scalaee.ui.component.AbstractComponent
+
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import scala.jdk.CollectionConverters.*
+
+/** The open pages of an application (docs/ARCHITECTURE.md 5): what `Remote.install` returns. */
+final class RemotePages private[remote] (
+    private[remote] val settings: RemoteSettings,
+    private[remote] val content: PageRequest => AbstractComponent
+) {
+  private[remote] val tickets = new Tickets(settings.name)
+  private val pages           = new ConcurrentHashMap[String, RemotePage]
+  private val lines           = ConcurrentHashMap.newKeySet[RemoteLine]
+  private val isWatched       = new AtomicBoolean
+  @volatile private var isStopped = false
+
+  /** How many pages are open, those included whose browser is away for the moment. */
+  def size: Int = pages.size
+
+  /** How many of them a browser shows. */
+  def connected: Int = all.count(_.isConnected)
+
+  /** Ends the pages of an HTTP session, for a logout that keeps the session. They end by themselves when it does. */
+  def end(session: HttpSession): Unit = RemoteFilter.nameOf(session).foreach(end)
+
+  /** Ends every page of a user's, wherever it is open. */
+  def endUser(user: String): Unit = all.filter(_.owner.user.contains(user)).foreach(_.end(RemoteWord.Login))
+
+  /** Ends every page and takes no other. The browsers try to reach the server again. The deployment does it when it stops. */
+  def stop(): Unit = {
+    isStopped = true
+    all.foreach(_.end(RemoteWord.Stop))
+    lines.asScala.foreach(_.goodbye(RemoteWord.Stop))
+  }
+
+  private def all: Seq[RemotePage] = pages.values.asScala.toSeq
+
+  private[remote] def end(session: String): Unit = all.filter(_.owner.session.contains(session)).foreach(_.end(RemoteWord.Login))
+
+  // --- who may come -----------------------------------------------------------------------------------------------------
+
+  /** Whose pages this request can open, if any. */
+  private[remote] def owner(request: HttpServletRequest): Option[Owner] = {
+    val user = settings.user(request)
+    Option.when(user.nonEmpty || settings.anonymous)(Owner(request.getSession(false).map(RemoteFilter.nameFor), user))
+  }
+
+  /** What the player needs to know before it can say hello. */
+  private[remote] def start(request: HttpServletRequest, owner: Owner): String = {
+    val texts = settings.texts(language(request))
+    Markup.json(
+      "socket"  -> s"${request.contextPath}${RemoteFilter.Prefix}/${settings.name}/socket",
+      "again"   -> s"${request.contextPath}${RemoteFilter.Prefix}/${settings.name}/start",
+      "styles"  -> s"${request.contextPath}${RemoteFilter.Prefix}/${PlayerFiles.styles.name}",
+      "ticket"  -> tickets.issue(owner),
+      "latency" -> settings.latency.toMillis.toInt,
+      "texts"   -> Map(
+        "lost" -> texts.lost, "failed" -> texts.failed, "gone" -> texts.gone, "broken" -> texts.broken, "login" -> texts.login,
+        "limit" -> texts.limit, "reload" -> texts.reload
+      )
+    )
+  }
+
+  /** The first of the languages the player speaks that the browser wants. */
+  private[remote] def language(request: HttpServletRequest): String =
+    request.locales.map(_.toString).flatMap(tag => Seq(tag, tag.takeWhile(_ != '-'))).find(settings.texts.contains)
+      .getOrElse(if (settings.texts.contains("en")) "en" else settings.texts.keys.min)
+
+  // --- pages ------------------------------------------------------------------------------------------------------------
+
+  /** Opens a page, or says why it cannot. */
+  private[remote] def open(owner: Owner, request: PageRequest, line: RemoteLine): Either[String, RemotePage] = synchronized {
+    if (isStopped) Left(RemoteWord.Stop)
+    else if (size >= settings.maxPages) {
+      RemoteLog.warning(s"The application '${settings.name}' has ${settings.maxPages} pages open and takes no other.")
+      Left(RemoteWord.Limit)
+    } else if ((owner.session.nonEmpty || owner.user.nonEmpty) && all.count(_.owner == owner) >= settings.maxPagesPerSession) Left(RemoteWord.Limit)
+    else {
+      val page = new RemotePage(RemoteRandom.name(), owner, request, this)
+      pages.put(page.name, page)
+      page.open(line)
+      Right(page)
+    }
+  }
+
+  /** The page of this name, if it is this owner's. */
+  private[remote] def find(name: String, owner: Owner): Option[RemotePage] = Option(pages.get(name)).filter(_.owner == owner)
+
+  private[remote] def remove(page: RemotePage): Unit = { val _ = pages.remove(page.name) }
+
+  // --- connections ------------------------------------------------------------------------------------------------------
+
+  private[remote] def add(line: RemoteLine): Unit = {
+    lines.add(line)
+    if (isWatched.compareAndSet(false, true)) { val _ = Thread.ofVirtual().name(s"scala-ee-remote-${settings.name}").start(() => watch()) }
+    if (isStopped) line.goodbye(RemoteWord.Stop)
+  }
+
+  private[remote] def remove(line: RemoteLine): Unit = { val _ = lines.remove(line) }
+
+  /** Once a second: who has gone and not come back, who does not say hello or anything, and what takes too long. It never
+    * waits for a page.
+    */
+  private def watch(): Unit =
+    while (!isStopped) {
+      Thread.sleep(1000)
+      val now = System.nanoTime()
+      lines.asScala.foreach(_.look(now))
+      all.foreach(_.look(now))
+    }
+}

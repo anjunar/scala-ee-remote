@@ -1,0 +1,154 @@
+package com.anjunar.scalaee.remote.internal
+
+import com.anjunar.scalaee.property.Subscription
+import com.anjunar.scalaee.remote.{PageRequest, RemotePages}
+import com.anjunar.scalaee.ui.component.UiErrorHandler
+import com.anjunar.scalaee.ui.remote.{LivePage, RemoteProtocolException}
+
+import java.util.concurrent.Semaphore
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** One page that is open in one browser window (docs/ARCHITECTURE.md 5.3). It lives on for a while without a connection,
+  * and belongs to its owner alone.
+  *
+  * Whatever happens to the page is a task of its UI thread, which is a virtual thread and a turn at a time: a connection's
+  * thread only hands over what it has read, so that it hears the rest while a handler takes long. What waits is limited,
+  * and beyond that the connection is not read.
+  */
+private[remote] final class RemotePage(val name: String, val owner: Owner, request: PageRequest, pages: RemotePages) {
+  import RemotePage.*
+
+  private val settings                        = pages.settings
+  private val room                            = new Semaphore(MaxWaiting)
+  private val isEnded                         = new AtomicBoolean
+  private var connection: Subscription | Null = null // in the page's turn
+  @volatile private var line: RemoteLine | Null = null
+  @volatile private var awaySince             = 0L
+  @volatile private var busySince             = 0L
+  @volatile private var busyThread: Thread | Null = null
+  private var isReported                      = false // the watcher's
+  private var toldFailure                     = 0L
+
+  private val errors: UiErrorHandler = (error, where) => {
+    if (settings.errors.isEmpty) RemoteLog.error(s"$this: $where failed.", error) else settings.errors.get.handle(error, where)
+    tellFailure()
+  }
+
+  private val live = new LivePage(settings.i18n(request.language), errors)
+
+  def isConnected: Boolean = line != null
+
+  override def toString: String = s"The page ${request.address.takeWhile(_ != '?')} of the application '${settings.name}'"
+
+  def open(line: RemoteLine): Unit = run {
+    attach(line, 0)
+    live.open(pages.content(request))
+  }
+
+  /** The browser is back, over this connection, and has shown the batches up to `applied`. */
+  def goOn(line: RemoteLine, applied: Int): Unit = run(attach(line, applied))
+
+  private def attach(next: RemoteLine, applied: Int): Unit = {
+    next.send(RemoteWord(RemoteWord.Welcome, "page" -> name).text)
+    try {
+      connection = live.connect(applied)(batch => send(next, batch))
+      val before = synchronized {
+        val before = line
+        line = next
+        awaySince = 0
+        before
+      }
+      if (before != null) before.goodbye(RemoteWord.Elsewhere)
+    } catch {
+      // Whoever names a batch that never was gets no page; the page stays as it is.
+      case error: RemoteProtocolException =>
+        RemoteLog.warning(s"$this keeps its connection: ${error.getMessage}")
+        next.goodbye(RemoteWord.Protocol)
+    }
+  }
+
+  /** At the end of a turn. */
+  private def send(line: RemoteLine, batch: String): Unit =
+    if (live.nodeCount <= settings.maxNodes) line.send(batch)
+    else {
+      RemoteLog.warning(s"$this has ${live.nodeCount} nodes, more than ${settings.maxNodes}, and ends.")
+      end(RemoteWord.Limit)
+    }
+
+  /** What the browser said. Waits while there is too much of it. */
+  def take(message: String, from: RemoteLine): Unit = {
+    val weight = math.min(message.length + 256, MaxWaiting)
+    room.acquire(weight)
+    live.environment.dispatcher.execute { () =>
+      try guarded(if (line eq from) live.receive(message))
+      finally room.release(weight)
+    }
+  }
+
+  /** This connection is gone. The page waits for another one. */
+  def leave(from: RemoteLine): Unit =
+    if (synchronized { val isMine = line eq from; if (isMine) { line = null; awaySince = System.nanoTime() }; isMine })
+      run(if (line == null && connection != null) connection.nn.close())
+
+  def end(reason: String): Unit =
+    if (isEnded.compareAndSet(false, true)) {
+      pages.remove(this)
+      val last = line
+      if (last != null) last.goodbye(reason)
+      // Waits for the turn that a handler may have for long.
+      val _ = Thread.ofVirtual().name("scala-ee-remote-end").start { () =>
+        try live.close()
+        catch { case error: Throwable => RemoteLog.error(s"$this did not end as it should.", error) }
+      }
+    }
+
+  /** The watcher comes by. */
+  def look(now: Long): Unit = {
+    val away = awaySince
+    val busy = busySince
+    if (away != 0 && now - away > settings.grace.toNanos) end(RemoteWord.Gone)
+    if (busy == 0 || now - busy < settings.busyWarning.toNanos) isReported = false
+    else if (!isReported) {
+      isReported = true
+      val thread = busyThread
+      val stack  = if (thread == null) "" else thread.getStackTrace.take(StackDepth).map(line => s"\n\tat $line").mkString
+      RemoteLog.warning(s"$this has been busy for ${(now - busy) / 1000000000} s and answers nothing meanwhile.$stack")
+    }
+  }
+
+  private def tellFailure(): Unit = {
+    val now = System.nanoTime()
+    val to  = line
+    if (to != null && (toldFailure == 0 || now - toldFailure > FailureInterval)) {
+      toldFailure = now
+      to.send(RemoteWord(RemoteWord.Failed).text)
+    }
+  }
+
+  private def run(task: => Unit): Unit = live.environment.dispatcher.execute(() => guarded(task))
+
+  private def guarded(task: => Unit): Unit = if (!isEnded.get) {
+    busyThread = Thread.currentThread
+    busySince = System.nanoTime()
+    try task
+    catch {
+      case error: RemoteProtocolException =>
+        RemoteLog.warning(s"$this ends: ${error.getMessage}")
+        end(RemoteWord.Protocol)
+      case error: Throwable =>
+        RemoteLog.error(s"$this cannot go on.", error)
+        end(RemoteWord.Broken)
+    } finally busySince = 0
+  }
+}
+
+private object RemotePage {
+
+  /** The characters that may wait for the page's thread. */
+  final val MaxWaiting = 1024 * 1024
+
+  /** Between two words about failures, in nanoseconds. */
+  final val FailureInterval = 1000000000L
+
+  final val StackDepth = 24
+}
