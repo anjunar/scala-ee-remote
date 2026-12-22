@@ -128,9 +128,11 @@ private object JsonForms {
     private def nameOf(field: FormField): String =
       Reflection.registry.forClass(field.owner).fold(field.member)(mapper.memberNames.name(_, field.member))
 
-    /** The names under which objects have their identity. */
+    /** The names under which objects have their identity. The mapper may be the application's own, which knows generic
+      * classes too, a page of a list; these have no form without their arguments.
+      */
     private lazy val identityNames: Set[String] =
-      mapper.boundClasses.flatMap(described => mapper.bindingOf(described.tpe).identity.map(_.name)).toSet
+      mapper.boundClasses.filter(_.typeParameters.isEmpty).flatMap(described => mapper.bindingOf(described.tpe).identity.map(_.name)).toSet
 
     private def idOf(document: Json): Option[Json] = document match {
       case document: Json.Obj => document.fields.collectFirst { case (name, id) if identityNames(name) && id != Json.Null => id }

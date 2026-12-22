@@ -41,6 +41,9 @@ import java.util.UUID
   val size: Property[Int]     = Property(0)
 }
 
+/** What a mapper knows that reads an application's REST answers as well. */
+@reflect final class Slice[E] { var items: List[E] = Nil }
+
 @reflect final class Strange { val thread: Property[Thread | Null] = Property(null) }
 
 class JsonFormsSuite extends munit.FunSuite {
@@ -98,6 +101,21 @@ class JsonFormsSuite extends munit.FunSuite {
     assertEquals(after.people(2).id.get, before.people(2).id.get)
     // And once more: the page may end again.
     assertEquals(next.entries(Nil), Some(text))
+  }
+
+  test("a mapper that knows generic classes as well brings a new record back") {
+    val mapper = JsonMapper.builder.access(AccessControl.permitAll).identity[Client](_.id).identity[Contact](_.id).build()
+    val forms  = new JsonForms(mapper)
+    val token  = summon[TypeToken[Client]]
+    mapper.bindingOf[Slice[Contact]]
+    val before = new Client
+    val draft  = forms.watch(before, token).get
+    before.name.set("Anjunar")
+    before.people.add(contact("Ada"))
+    val after = new Client
+    assertEquals(forms.watch(after, token).get.restore(draft.entries(Nil).get), Answer.Restored(true))
+    assertEquals(after.name.get, "Anjunar")
+    assertEquals(names(after), Seq("Ada"))
   }
 
   test("dropping them brings the model back as it was") {
