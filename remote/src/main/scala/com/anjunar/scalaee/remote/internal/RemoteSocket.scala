@@ -58,6 +58,7 @@ private[remote] final class RemoteLine(session: Session, caller: RemoteHandshake
   @volatile private var heard                 = opened
   @volatile private var page: RemotePage | Null = null
   @volatile private var isOver                = false
+  @volatile private var isClosed              = false
   private var allowance: Double               = 2.0 * settings.maxMessagesPerSecond
   private var counted                         = opened
 
@@ -78,8 +79,12 @@ private[remote] final class RemoteLine(session: Session, caller: RemoteHandshake
     }
   }
 
+  /** Whether the connection has ended, before `RemotePage.leave` hears of it. */
+  def isGone: Boolean = isClosed
+
   def closed(): Unit = {
     isOver = true
+    isClosed = true
     pages.remove(this)
     if (page != null) page.nn.leave(this)
   }

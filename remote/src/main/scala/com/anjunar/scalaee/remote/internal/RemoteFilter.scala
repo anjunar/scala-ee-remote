@@ -43,7 +43,7 @@ private[remote] final class RemoteFilter extends HttpFilter {
   override protected def doFilter(request: HttpServletRequest, response: HttpServletResponse, chain: FilterChain): Unit = {
     val path = (request.servletPath + request.pathInfo.getOrElse("")).stripPrefix(RemoteFilter.Prefix).stripPrefix("/")
     path.split('/') match {
-      case Array(file)              => PlayerFiles.serve(file, request, response)
+      case Array(file)           => PlayerFiles.serve(file, request, response)
       case Array(name, "start")  => serving(name, request, response)(sendStart(_, _, request, response))
       case Array(name, "socket") if !asksForWebSocket(request) =>
         response.setHeader("Upgrade", "websocket")

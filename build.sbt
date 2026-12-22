@@ -7,6 +7,7 @@
 //                 the browser's. Scala.js.
 //   player-app    the program that `remote`'s JAR has. Not published.
 //   shared        what both ends say to each other about the connection (5.2), a source directory of both.
+//   player-tests  a page in the browser that shows one of the server's, for the browser checks. Not published.
 //   remote-tests  the unit tests (MUnit) and the server of the browser checks (npm/browser-tests). Not published.
 //   template      an application of its own: a counter, without Scala.js (docs/guide). Not a part of this build.
 //
@@ -14,7 +15,8 @@
 //   remoteTests/test   the server's end over real sockets
 //   playerCheck        the player's size against its budget (B-R1)
 //   reflectionCheck    scans the published JARs for reflection at run time (project/ReflectionScan.scala)
-//   npm/browser-tests  Playwright in Chromium, Firefox and WebKit; needs remoteTests/testServerClasspath
+//   npm/browser-tests  Playwright in Chromium, Firefox and WebKit; needs remoteTests/testServerClasspath and
+//                      playerTests/fastLinkJS
 //
 // Release: the version is in version.sbt; `publishAllLocal` publishes to the local Ivy repository. Nothing here publishes
 // anywhere else without the owner.
@@ -85,6 +87,20 @@ lazy val playerApp = project
     Compile / fullLinkJS / scalaJSLinkerConfig ~= (_.withClosureCompiler(true): @scala.annotation.nowarn)
   )
 
+/** A page in the browser that shows one of the server's (6.5). */
+lazy val playerTests = project
+  .in(file("player-tests"))
+  .dependsOn(player)
+  .enablePlugins(ScalaJSPlugin)
+  .settings(
+    name := "scala-ee-remote-player-tests",
+    notPublished,
+    scalaJSUseMainModuleInitializer := true,
+    scalaJSLinkerConfig ~= (_.withModuleKind(ModuleKind.ESModule).withSourceMap(false)),
+    Compile / fastLinkJS / scalaJSLinkerOutputDirectory := (ThisBuild / baseDirectory).value / "target" / "player-tests",
+    libraryDependencies += "com.anjunar" %% "scala-ee-ui-browser-controls" % uiV
+  )
+
 /** The server's end (4, 5). */
 lazy val remote = project
   .in(file("remote"))
@@ -142,7 +158,7 @@ lazy val playerCheck     = taskKey[Unit]("The player's size against its budget, 
 
 lazy val root = project
   .in(file("."))
-  .aggregate(remote, player, playerApp, remoteTests)
+  .aggregate(remote, player, playerApp, playerTests, remoteTests)
   .settings(
     name := "scala-ee-remote-root",
     notPublished,

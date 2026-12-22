@@ -110,7 +110,12 @@ final class RemotePages private[remote] (
     while (!isStopped) {
       Thread.sleep(1000)
       val now = System.nanoTime()
-      lines.asScala.foreach(_.look(now))
-      all.foreach(_.look(now))
+      lines.asScala.foreach(line => safely(line.look(now)))
+      all.foreach(page => safely(page.look(now)))
     }
+
+  /** One that fails keeps the watcher from none of the others. */
+  private def safely(look: => Unit): Unit =
+    try look
+    catch { case error: Exception => RemoteLog.error(s"The watcher of the application '${settings.name}' failed.", error) }
 }

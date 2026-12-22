@@ -59,6 +59,8 @@ private[remote] final class RemotePage(val name: String, val owner: Owner, reque
         before
       }
       if (before != null) before.goodbye(RemoteWord.Elsewhere)
+      // It may have broken before it was this page's, and then nobody has told.
+      if (next.isGone) leave(next)
     } catch {
       // Whoever names a batch that never was gets no page; the page stays as it is.
       case error: RemoteProtocolException =>

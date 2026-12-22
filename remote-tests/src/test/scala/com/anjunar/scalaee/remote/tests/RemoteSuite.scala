@@ -118,6 +118,19 @@ class RemoteSuite extends FunSuite {
     assertEquals(late.reason(), "gone")
   }
 
+  test("a connection that breaks before its page is there leaves none behind") {
+    val browser = visitor()
+    val start   = browser.start("/open")
+    val before  = TestPages.living.get
+    (1 to 100).foreach { _ =>
+      val line = browser.connect(start.socket)
+      line.hello(start.ticket, "/open")
+      line.cut()
+    }
+    eventually(server.forAll.size == 0, seconds = 10)
+    eventually(TestPages.living.get == before)
+  }
+
   test("a second connection takes the page over") {
     val browser = visitor()
     val line    = browser.open("/open")

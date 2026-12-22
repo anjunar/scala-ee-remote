@@ -5,13 +5,20 @@ import com.anjunar.scalaee.remote.{Remote, RemotePages, RemoteSettings}
 import com.anjunar.scalaee.servlet.container.{DeploymentManager, Servlets}
 import com.anjunar.scalaee.servlet.http.{HttpServlet, HttpServletRequest, HttpServletResponse}
 
+import java.nio.file.{Files, Path}
 import scala.concurrent.duration.*
 import scala.concurrent.{Await, Future}
 
-/** A server with two applications: `/open`, for everybody, and `/`, for who is signed in. A `GET` of `/login?user=ada`
-  * signs in, `/logout` ends the session.
+/** The server of the tests, with three applications: `/open`, for everybody, `/brief`, which waits for nobody long, and `/`, for who is
+  * signed in. A `GET` of `/login?user=ada` signs in, `/logout` ends the session. `/client` is a page
+  * that runs in the browser and shows one of the server's; its program is the file `client`.
   */
-final class TestServer(port: Int, open: RemoteSettings => RemoteSettings = identity, closed: RemoteSettings => RemoteSettings = identity) {
+final class TestServer(
+    port: Int,
+    open: RemoteSettings => RemoteSettings = identity,
+    closed: RemoteSettings => RemoteSettings = identity,
+    client: Option[Path] = None
+) {
   private val info = Servlets.deployment
 
   private object Sessions extends HttpServlet {
@@ -23,10 +30,27 @@ final class TestServer(port: Int, open: RemoteSettings => RemoteSettings = ident
     }
   }
 
+  private object Client extends HttpServlet {
+    override protected def doGet(request: HttpServletRequest, response: HttpServletResponse): Unit =
+      if (client.isEmpty) response.sendError(404)
+      else if (request.servletPath == "/client.js") {
+        response.contentType = "text/javascript;charset=UTF-8"
+        response.writer.write(Files.readString(client.get))
+      } else {
+        response.contentType = "text/html;charset=UTF-8"
+        response.writer.write(
+          """<!doctype html><html lang="en"><head><title>Client</title></head><body><div id="root"></div><script type="module" src="/client.js"></script></body></html>"""
+        )
+      }
+  }
+
   info.addServlet(Servlets.servlet("sessions", Sessions).addMappings("/login", "/logout", "/count"))
+  info.addServlet(Servlets.servlet("client", Client).addMappings("/client", "/client.js"))
 
   val forAll: RemotePages =
     Remote.install(info, open(RemoteSettings().setName("open").setPath("/open").setAnonymous(true).setTitle("Open")))(TestPages.of)
+
+  Remote.install(info, RemoteSettings().setName("brief").setPath("/brief").setAnonymous(true).setGrace(1.second))(TestPages.of)
 
   val forUsers: RemotePages =
     Remote.install(info, closed(RemoteSettings().setTitle("Closed").setUser(_.getSession(false).flatMap(_.getAttribute("user")).map(_.toString))))(TestPages.of)
@@ -52,10 +76,9 @@ final class TestServer(port: Int, open: RemoteSettings => RemoteSettings = ident
 
 object TestServer {
 
-  /** The server of the browser checks: the port, and the grace period in milliseconds. */
+  /** The server of the browser checks: its port, and the program of `/client`. */
   def main(args: Array[String]): Unit = {
-    val grace  = args.lift(1).fold(60000)(_.toInt).millis
-    val server = new TestServer(args.headOption.fold(0)(_.toInt), _.setGrace(grace), _.setGrace(grace))
+    val server = new TestServer(args.headOption.fold(0)(_.toInt), client = args.lift(1).map(Path.of(_)))
     System.out.println(s"listening ${server.address}")
     System.out.flush()
     Thread.currentThread.join()

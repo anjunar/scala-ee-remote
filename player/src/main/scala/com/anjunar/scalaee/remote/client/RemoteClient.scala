@@ -18,7 +18,7 @@ final class RemoteClient private (host: dom.Element, again: String, address: () 
   import RemoteClient.*
 
   private var start: Start | Null          = null
-  private var texts: js.Object = new js.Object // of the last start: they are for when there is no server
+  private var texts: js.Object             = new js.Object // of the last start: they are for when there is no server
   private var socket: dom.WebSocket | Null = null
   private var isOpen                       = false // the socket has said so
   private var isWelcome                    = false
