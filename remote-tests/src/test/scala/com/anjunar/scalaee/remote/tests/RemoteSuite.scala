@@ -279,7 +279,7 @@ class RemoteSuite extends FunSuite {
     assertEquals(greeted("version" -> "0.9"), "version")
     for (ticket <- Seq("", ".", "x", "99999999999999.x", start.ticket.dropRight(1), "1" + start.ticket, "0." + start.ticket.dropWhile(_ != '.').tail))
       assertEquals(greeted("ticket" -> ticket), "ticket", ticket)
-    for (address <- Seq("/", "/other", "/opened", "//example.org/open", "https://example.org/", "open", "/open/\\", "/open/ x", "/open/" + "x" * 9000))
+    for (address <- Seq("//example.org/open", "https://example.org/", "open", "/\\open", "/open/ x", "/open/" + "x" * 9000))
       assertEquals(greeted("address" -> address), "protocol", address)
     assertEquals(greeted("language" -> "de\"><script>"), "protocol")
     assertEquals(greeted("zone" -> "Europe Berlin"), "protocol")

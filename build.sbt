@@ -3,6 +3,7 @@
 // Layout
 //   remote        scala-ee-remote: the pages, their WebSocket, the document (4, 5). JVM. Its JAR has the linked player, so
 //                 that an application needs no Scala.js.
+//   remote-cdi    scala-ee-remote-cdi: CDI's beans in a page, in the page's own request and the browser's session (7.4). JVM.
 //   player        scala-ee-remote-player: the browser's end (6) and the component that shows a remote page within a page of
 //                 the browser's. Scala.js.
 //   player-app    the program that `remote`'s JAR has. Not published.
@@ -54,6 +55,7 @@ ThisBuild / scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked", "-Wu
 // Scala EE UI 1.3 is where a page can run without a browser (its module remote).
 lazy val uiV        = "1.3.0-SNAPSHOT"
 lazy val webSocketV = "1.1.0"
+lazy val servletV   = "1.1.0"
 lazy val munitV     = "1.2.0"
 
 lazy val notPublished  = Seq(publish / skip := true)
@@ -98,7 +100,7 @@ lazy val playerTests = project
     scalaJSUseMainModuleInitializer := true,
     scalaJSLinkerConfig ~= (_.withModuleKind(ModuleKind.ESModule).withSourceMap(false)),
     Compile / fastLinkJS / scalaJSLinkerOutputDirectory := (ThisBuild / baseDirectory).value / "target" / "player-tests",
-    libraryDependencies += "com.anjunar" %% "scala-ee-ui-browser-controls" % uiV
+    libraryDependencies ++= Seq("scala-ee-ui-browser-controls", "scala-ee-ui-browser-router").map("com.anjunar" %% _ % uiV)
   )
 
 /** The server's end (4, 5). */
@@ -125,21 +127,39 @@ lazy val remote = project
     }.taskValue
   )
 
+/** CDI in the pages (7.4). */
+lazy val remoteCdi = project
+  .in(file("remote-cdi"))
+  .dependsOn(remote)
+  .enablePlugins(ScalaEeCdiPlugin)
+  .settings(
+    name            := "scala-ee-remote-cdi",
+    reflectionScope := ReflectionScope.Annotated,
+    libraryDependencies ++= Seq(
+      "com.anjunar" %% "scala-ee-ui-cdi"      % uiV,
+      "com.anjunar" %% "scala-ee-servlet-cdi" % servletV
+    )
+  )
+
 lazy val testServerClasspath = taskKey[File]("Writes the test server's class path to target/test-server.classpath, for npm/browser-tests.")
 
 /** The unit tests and the server of the browser checks. */
 lazy val remoteTests = project
   .in(file("remote-tests"))
-  .dependsOn(remote)
-  .enablePlugins(ScalaEeReflectionPlugin)
+  .dependsOn(remoteCdi)
+  .enablePlugins(ScalaEeCdiPlugin)
   .settings(
     name            := "scala-ee-remote-tests",
     notPublished,
     reflectionScope := ReflectionScope.Annotated,
+    cdiApplication  := true,
     Test / scalacOptions -= "-Yexplicit-nulls",
     libraryDependencies ++= Seq(
       "com.anjunar"   %% "scala-ee-ui-browser-controls" % uiV,
       "com.anjunar"   %% "scala-ee-ui-browser-forms"    % uiV,
+      "com.anjunar"   %% "scala-ee-ui-browser-router"   % uiV,
+      "com.anjunar"   %% "scala-ee-ui-browser-viewport" % uiV,
+      "com.anjunar"   %% "scala-ee-ui-rest"             % uiV,
       "org.scalameta" %% "munit"                        % munitV % Test
     ),
     testServerClasspath := Def.uncached {
@@ -151,14 +171,14 @@ lazy val remoteTests = project
     }
   )
 
-lazy val publishedProjects = Seq("remote", "player")
+lazy val publishedProjects = Seq("remote", "remoteCdi", "player")
 
 lazy val reflectionCheck = taskKey[Unit]("Reads the class files of the published JARs and fails where one uses reflection at run time.")
 lazy val playerCheck     = taskKey[Unit]("The player's size against its budget, 60 KiB with gzip (B-R1).")
 
 lazy val root = project
   .in(file("."))
-  .aggregate(remote, player, playerApp, playerTests, remoteTests)
+  .aggregate(remote, remoteCdi, player, playerApp, playerTests, remoteTests)
   .settings(
     name := "scala-ee-remote-root",
     notPublished,

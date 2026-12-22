@@ -45,6 +45,12 @@ private[remote] final class RemoteFilter extends HttpFilter {
     path.split('/') match {
       case Array(file)           => PlayerFiles.serve(file, request, response)
       case Array(name, "start")  => serving(name, request, response)(sendStart(_, _, request, response))
+      case Array(name, "alive")  =>
+        // Whoever asks has a session, and that he asked is what it is for: a WebSocket's messages do not count for it.
+        serving(name, request, response) { (_, _) =>
+          response.setHeader("Cache-Control", "no-store")
+          response.status = HttpServletResponse.SC_NO_CONTENT
+        }
       case Array(name, "socket") if !asksForWebSocket(request) =>
         response.setHeader("Upgrade", "websocket")
         response.sendError(RemoteFilter.UpgradeRequired)
@@ -75,7 +81,7 @@ private[remote] final class RemoteFilter extends HttpFilter {
     request.getHeaders("Upgrade").flatMap(_.split(',')).exists(_.trim.equalsIgnoreCase("websocket"))
 
   private def pass(pages: RemotePages, owner: Owner, request: HttpServletRequest, response: HttpServletResponse, chain: FilterChain): Unit = {
-    RemoteHandshake.caller.set(new RemoteHandshake.Caller(pages, owner, request.getSession(false), request.contextPath))
+    RemoteHandshake.caller.set(new RemoteHandshake.Caller(pages, owner, new PageHttpRequest.Arrival(request), pages.settings.scopes.arrive(request)))
     try chain.doFilter(request, response)
     finally RemoteHandshake.caller.remove()
   }
@@ -106,6 +112,10 @@ private[remote] object RemoteFilter {
     }
 
   private final val SessionKey = "com.anjunar.scalaee.remote.owner"
+
+  def isAlive(session: HttpSession): Boolean =
+    try { val _ = session.getAttribute(SessionKey); true }
+    catch { case _: IllegalStateException => false }
 
   /** What a session is called here, if it has had to do with a page. It is no secret of the session's and stays when the
     * session's id changes.

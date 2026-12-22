@@ -20,6 +20,11 @@ final class RemoteSettings {
     */
   var path: String = "/"
 
+  /** Whether the application has documents of its own, at `path`. One that is only shown within an application of the
+    * browser's has none, and that one's server keeps all its addresses.
+    */
+  var documents: Boolean = true
+
   /** The document around the page, for a browser that begins. */
   var document: RemoteDocument => String = _.html
 
@@ -53,8 +58,11 @@ final class RemoteSettings {
   /** How long a page may be busy with one thing before the log says so. */
   var busyWarning: FiniteDuration = 10.seconds
 
-  /** The page's texts in a language. */
-  var i18n: String => I18nRuntime = _ => I18nRuntime.Identity
+  /** What the pages run in, a container's contexts for one: `RemoteCdi` of `scala-ee-remote-cdi`. */
+  var scopes: RemoteScopes = RemoteScopes.None
+
+  /** The page's texts: for the document's language, or for the one that the address names. */
+  var i18n: PageRequest => I18nRuntime = _ => I18nRuntime.Identity
 
   /** The player's texts by language. The document has the first of these languages that the browser wants, else the first
     * one.
@@ -76,6 +84,7 @@ final class RemoteSettings {
 
   def setName(name: String): RemoteSettings                                = { this.name = name; this }
   def setPath(path: String): RemoteSettings                                = { this.path = path; this }
+  def setDocuments(documents: Boolean): RemoteSettings                     = { this.documents = documents; this }
   def setDocument(document: RemoteDocument => String): RemoteSettings      = { this.document = document; this }
   def setTitle(title: String): RemoteSettings                              = { this.title = title; this }
   def addStyles(addresses: String*): RemoteSettings                        = { styles = styles ++ addresses; this }
@@ -87,7 +96,8 @@ final class RemoteSettings {
   def setMaxNodes(nodes: Int): RemoteSettings                              = { maxNodes = nodes; this }
   def setMaxMessagesPerSecond(messages: Int): RemoteSettings               = { maxMessagesPerSecond = messages; this }
   def setBusyWarning(after: FiniteDuration): RemoteSettings                = { busyWarning = after; this }
-  def setI18n(i18n: String => I18nRuntime): RemoteSettings                 = { this.i18n = i18n; this }
+  def setScopes(scopes: RemoteScopes): RemoteSettings                      = { this.scopes = scopes; this }
+  def setI18n(i18n: PageRequest => I18nRuntime): RemoteSettings            = { this.i18n = i18n; this }
   def setTexts(texts: Map[String, RemoteTexts]): RemoteSettings            = { this.texts = texts; this }
   def setErrors(errors: UiErrorHandler): RemoteSettings                    = { this.errors = Some(errors); this }
   def setLatency(latency: FiniteDuration): RemoteSettings                  = { this.latency = latency; this }

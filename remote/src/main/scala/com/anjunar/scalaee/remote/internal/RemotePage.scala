@@ -1,7 +1,7 @@
 package com.anjunar.scalaee.remote.internal
 
 import com.anjunar.scalaee.property.Subscription
-import com.anjunar.scalaee.remote.{PageRequest, RemotePages}
+import com.anjunar.scalaee.remote.{PageRequest, RemotePages, RemoteScope}
 import com.anjunar.scalaee.ui.component.UiErrorHandler
 import com.anjunar.scalaee.ui.remote.{LivePage, RemoteProtocolException}
 
@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean
   * thread only hands over what it has read, so that it hears the rest while a handler takes long. What waits is limited,
   * and beyond that the connection is not read.
   */
-private[remote] final class RemotePage(val name: String, val owner: Owner, request: PageRequest, pages: RemotePages) {
+private[remote] final class RemotePage(val name: String, val owner: Owner, request: PageRequest, scope: RemoteScope, pages: RemotePages) {
   import RemotePage.*
 
   private val settings                        = pages.settings
@@ -34,15 +34,24 @@ private[remote] final class RemotePage(val name: String, val owner: Owner, reque
     tellFailure()
   }
 
-  private val live = new LivePage(settings.i18n(request.language), errors)
+  private val live = new LivePage(settings.i18n(request), errors, request.address, scope.environment)
 
   def isConnected: Boolean = line != null
 
-  override def toString: String = s"The page ${request.address.takeWhile(_ != '?')} of the application '${settings.name}'"
+  /** Whether the session that opened the page is still there, if it was one. It says when it ends, but it may have done so
+    * just before the page was one of its pages.
+    */
+  def isSignedIn: Boolean = request.session.forall(RemoteFilter.isAlive)
+
+  override def toString: String = s"The page ${PageRequest.path(request.address)} of the application '${settings.name}'"
 
   def open(line: RemoteLine): Unit = run {
     attach(line, 0)
-    live.open(pages.content(request))
+    live.open {
+      val content = pages.content(request)
+      scope.provide(content)
+      content
+    }
   }
 
   /** The browser is back, over this connection, and has shown the batches up to `applied`. */
@@ -99,7 +108,11 @@ private[remote] final class RemotePage(val name: String, val owner: Owner, reque
       if (last != null) last.goodbye(reason)
       // Waits for the turn that a handler may have for long.
       val _ = Thread.ofVirtual().name("scala-ee-remote-end").start { () =>
-        try live.close()
+        try
+          live.environment.dispatcher.turn {
+            try live.close()
+            finally scope.close()
+          }
         catch { case error: Throwable => RemoteLog.error(s"$this did not end as it should.", error) }
       }
     }
@@ -109,6 +122,7 @@ private[remote] final class RemotePage(val name: String, val owner: Owner, reque
     val away = awaySince
     val busy = busySince
     if (away != 0 && now - away > settings.grace.toNanos) end(RemoteWord.Gone)
+    if (!isSignedIn) end(RemoteWord.Login)
     if (busy == 0 || now - busy < settings.busyWarning.toNanos) isReported = false
     else if (!isReported) {
       isReported = true

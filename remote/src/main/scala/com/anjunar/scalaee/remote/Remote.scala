@@ -23,8 +23,10 @@ object Remote {
     settings.check()
     val pages = new RemotePages(settings, content)
     RemoteFilter.of(info).add(info, pages)
-    val name = s"scala-ee-remote-${settings.name}"
-    info.addServlet(Servlets.servlet(name, new DocumentServlet(pages)).addMapping(if (settings.path == "/") "/" else s"${settings.path}/*"))
+    if (settings.documents) {
+      val name = s"scala-ee-remote-${settings.name}"
+      info.addServlet(Servlets.servlet(name, new DocumentServlet(pages)).addMapping(if (settings.path == "/") "/" else s"${settings.path}/*"))
+    }
     pages
   }
 }

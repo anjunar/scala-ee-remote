@@ -53,9 +53,13 @@ final class RemotePages private[remote] (
   /** What the player needs to know before it can say hello. */
   private[remote] def start(request: HttpServletRequest, owner: Owner): String = {
     val texts = settings.texts(language(request))
+    // A session that ends by itself is asked for three times in its life at least.
+    val session = request.getSession(false).fold(0)(_.maxInactiveInterval)
     Markup.json(
       "socket"  -> s"${request.contextPath}${RemoteFilter.Prefix}/${settings.name}/socket",
       "again"   -> s"${request.contextPath}${RemoteFilter.Prefix}/${settings.name}/start",
+      "alive"   -> s"${request.contextPath}${RemoteFilter.Prefix}/${settings.name}/alive",
+      "every"   -> (if (session <= 0) 0 else math.min(session * 1000L / 3, RemotePages.AliveAtMost).toInt),
       "styles"  -> s"${request.contextPath}${RemoteFilter.Prefix}/${PlayerFiles.styles.name}",
       "ticket"  -> tickets.issue(owner),
       "latency" -> settings.latency.toMillis.toInt,
@@ -74,18 +78,27 @@ final class RemotePages private[remote] (
   // --- pages ------------------------------------------------------------------------------------------------------------
 
   /** Opens a page, or says why it cannot. */
-  private[remote] def open(owner: Owner, request: PageRequest, line: RemoteLine): Either[String, RemotePage] = synchronized {
+  private[remote] def open(owner: Owner, request: PageRequest, scope: PageRequest => RemoteScope, line: RemoteLine): Either[String, RemotePage] = synchronized {
     if (isStopped) Left(RemoteWord.Stop)
     else if (size >= settings.maxPages) {
       RemoteLog.warning(s"The application '${settings.name}' has ${settings.maxPages} pages open and takes no other.")
       Left(RemoteWord.Limit)
     } else if ((owner.session.nonEmpty || owner.user.nonEmpty) && all.count(_.owner == owner) >= settings.maxPagesPerSession) Left(RemoteWord.Limit)
-    else {
-      val page = new RemotePage(RemoteRandom.name(), owner, request, this)
-      pages.put(page.name, page)
-      page.open(line)
-      Right(page)
-    }
+    else if (!request.session.forall(RemoteFilter.isAlive)) Left(RemoteWord.Login)
+    else
+      try {
+        val within = scope(request)
+        val page   =
+          try new RemotePage(RemoteRandom.name(), owner, request, within, this)
+          catch { case error: Throwable => within.close(); throw error }
+        pages.put(page.name, page)
+        page.open(line)
+        Right(page)
+      } catch {
+        case error: Exception =>
+          RemoteLog.error(s"The application '${settings.name}' cannot open a page.", error)
+          Left(RemoteWord.Broken)
+      }
   }
 
   /** The page of this name, if it is this owner's. */
@@ -118,4 +131,10 @@ final class RemotePages private[remote] (
   private def safely(look: => Unit): Unit =
     try look
     catch { case error: Exception => RemoteLog.error(s"The watcher of the application '${settings.name}' failed.", error) }
+}
+
+private object RemotePages {
+
+  /** How often the player says at the most that its user is there, in milliseconds. */
+  final val AliveAtMost = 5L * 60 * 1000
 }

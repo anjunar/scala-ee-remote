@@ -36,8 +36,10 @@ object TestPages {
     })) {}
 
   def of(page: PageRequest): AbstractComponent = {
-    val kind = page.address.takeWhile(_ != '?').split('/').lastOption.getOrElse("")
+    val path = page.address.takeWhile(char => char != '?' && char != '#')
+    val kind = if (path.contains("/routes")) "routes" else path.split('/').lastOption.getOrElse("")
     val made = kind match {
+      case "routes" => TestRoutes.main(path.take(path.indexOf("/routes") + "/routes".length), page.address)
       case "broken" => throw new IllegalStateException("expected: a page that cannot be built")
       case "large"  => new Tag("main")({ (1 to 200).foreach(number => tag("p") { text(s"$number") {} }) })
       case _        => new Tag("main")(everything(page))

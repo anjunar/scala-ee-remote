@@ -4,6 +4,7 @@ import com.anjunar.scalaee.http.HttpServer
 import com.anjunar.scalaee.reflection.Reflection
 import com.anjunar.scalaee.remote.{Remote, RemoteSettings}
 import com.anjunar.scalaee.servlet.container.{DeploymentInfo, Servlets}
+import com.anjunar.scalaee.servlet.http.{HttpServlet, HttpServletRequest, HttpServletResponse}
 import com.anjunar.scalaee.websocket.container.WebSocketDeploymentInfo
 import com.anjunar.scalaee.websocket.{OnMessage, ServerEndpoint, Session}
 import munit.FunSuite
@@ -49,6 +50,19 @@ class DeploymentSuite extends FunSuite {
       line.expectBatch("\"add\"")
       line.click("add")
       line.expectBatch("\"1\"")
+    }
+  }
+
+  test("an application that is only shown within another has no documents, and leaves the addresses to that one") {
+    object Site extends HttpServlet {
+      override protected def doGet(request: HttpServletRequest, response: HttpServletResponse): Unit = response.writer.write(s"the site's ${request.requestURI}")
+    }
+    val info = Servlets.deployment.addServlet(Servlets.servlet("site", Site).addMapping("/"))
+    Remote.install(info, open.setDocuments(false))(TestPages.of)
+    serving(info) { address =>
+      val visitor = new Visitor(address)
+      assertEquals(visitor.get("/crm/customers").body, "the site's /crm/customers")
+      visitor.open("/crm/customers", Visitor.read(visitor.get("/_remote/app/start").body)).expectBatch("/crm/customers")
     }
   }
 

@@ -1,8 +1,8 @@
 package com.anjunar.scalaee.remote.internal
 
 import com.anjunar.scalaee.reflection.annotation.reflect
-import com.anjunar.scalaee.remote.{PageRequest, RemotePages}
-import com.anjunar.scalaee.servlet.http.HttpSession
+import com.anjunar.scalaee.remote.{PageRequest, RemotePages, RemoteScope}
+import com.anjunar.scalaee.ui.remote.LivePage
 import com.anjunar.scalaee.websocket.*
 
 /** The connection of a browser window (docs/ARCHITECTURE.md 5.1), for Scala EE WebSocket: one object per connection. What
@@ -42,7 +42,7 @@ final class RemoteSocket {
 private[remote] object RemoteHandshake {
   final val Key = "com.anjunar.scalaee.remote.caller"
 
-  final class Caller(val pages: RemotePages, val owner: Owner, val session: Option[HttpSession], val contextPath: String)
+  final class Caller(val pages: RemotePages, val owner: Owner, val arrival: PageHttpRequest.Arrival, val scope: PageRequest => RemoteScope)
 
   /** While the handshake is on its way through the deployment's filters, on this thread. */
   val caller: ThreadLocal[Caller | Null] = new ThreadLocal[Caller | Null]
@@ -140,29 +140,29 @@ private[remote] final class RemoteLine(session: Session, caller: RemoteHandshake
     } else {
       val request = read(hello)
       if (request.isEmpty) refuse("a hello that says what cannot be")
-      else pages.open(caller.owner, request.get, this) match {
+      else pages.open(caller.owner, request.get, caller.scope, this) match {
         case Right(opened) => page = opened
         case Left(reason)  => goodbye(reason)
       }
     }
 
   private def read(hello: RemoteWord): Option[PageRequest] = {
-    val home    = caller.contextPath + (if (settings.path == "/") "" else settings.path)
+    val home    = caller.arrival.contextPath + (if (settings.path == "/") "" else settings.path)
     val address = if (hello("address").isEmpty) (if (home.isEmpty) "/" else home) else hello("address")
-    val path    = address.takeWhile(_ != '?')
     val size    = hello("window").split('x').map(_.toIntOption.getOrElse(-1))
     Option.when(
-      address.length <= 8192 && (path == home || path.startsWith(s"$home/")) && address.forall(char => char > ' ' && char != '\\') &&
-        hello("language").matches("[A-Za-z0-9-]{0,64}") && hello("zone").matches("[A-Za-z0-9_+/:-]{0,64}") &&
-        size.length == 2 && size.forall(side => side >= 0 && side <= 1000000)
-    )(new PageRequest(address, hello("language"), hello("zone"), size(0), size(1), caller.owner.user, caller.session))
+      LivePage.isAddress(address) && hello("language").matches("[A-Za-z0-9-]{0,64}") &&
+        hello("zone").matches("[A-Za-z0-9_+/:-]{0,64}") && size.length == 2 && size.forall(side => side >= 0 && side <= 1000000)
+    )(new PageRequest(
+      address, hello("language"), hello("zone"), size(0), size(1), caller.owner.user, caller.arrival.session, new PageHttpRequest(caller.arrival, address)
+    ))
   }
 }
 
 private[remote] object RemoteLine {
 
   /** Of the connection's words and of the page's messages. */
-  val Version: String = s"${RemoteVersion.Connection}.${com.anjunar.scalaee.ui.remote.LivePage.Version}"
+  val Version: String = s"${RemoteVersion.Connection}.${LivePage.Version}"
 
   /** In nanoseconds, as the others. */
   final val HelloWithin = 10L * 1000000000L

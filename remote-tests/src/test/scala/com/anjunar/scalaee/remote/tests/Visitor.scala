@@ -38,8 +38,9 @@ final class Visitor(server: String) {
   def connect(socket: String, headers: (String, String)*): Line = new Line(socket, headers)
 
   /** Opens the page at `path`. */
-  def open(path: String): Line = {
-    val from = start(path)
+  def open(path: String): Line = open(path, start(path))
+
+  def open(path: String, from: Visitor.Start): Line = {
     val line = connect(from.socket)
     line.hello(from.ticket, path)
     line.page = line.expect("welcome").linesIterator.find(_.startsWith("page: ")).get.stripPrefix("page: ")
@@ -77,7 +78,7 @@ final class Visitor(server: String) {
     def say(message: String): Unit = { val _ = web.sendText(message, true).get(10, TimeUnit.SECONDS) }
 
     def hello(ticket: String, address: String, more: (String, String)*): Unit = {
-      val values = mutable.LinkedHashMap("version" -> "1.1", "ticket" -> ticket, "address" -> address, "language" -> "de", "zone" -> "Europe/Berlin", "window" -> "1200x800")
+      val values = mutable.LinkedHashMap("version" -> "1.2", "ticket" -> ticket, "address" -> address, "language" -> "de", "zone" -> "Europe/Berlin", "window" -> "1200x800")
       more.foreach((name, value) => values(name) = value)
       say(values.map((name, value) => s"\n$name: $value").mkString("hello", "", ""))
     }

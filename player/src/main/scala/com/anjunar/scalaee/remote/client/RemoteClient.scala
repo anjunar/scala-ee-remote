@@ -14,7 +14,7 @@ import scala.scalajs.js
   * On `host` the attribute `data-remote-state` says how it stands: `connecting`, `connected`, `lost` while it tries to
   * come back, `over` when it does not try any more.
   */
-final class RemoteClient private (host: dom.Element, again: String, address: () => String) {
+final class RemoteClient private (host: dom.Element, again: String, around: Place) {
   import RemoteClient.*
 
   private var start: Start | Null          = null
@@ -26,13 +26,20 @@ final class RemoteClient private (host: dom.Element, again: String, address: () 
   private var failures                     = 0
   private var isOver                       = false
 
+  private var alive = "" // where to say that the user is there, and how often
+  private var every = 0
+  private var asked = 0.0 // the last request of this window's
+
   private var retry   = 0 // timers
   private var silence = 0
   private var telling = 0
+  private var asking  = 0
 
   private val place  = host.appendChild(dom.document.createElement("div")).asInstanceOf[dom.Element]
   private val notice = new Notice(host)
-  private val view   = new LivePageView(place)
+  private val view   = new LivePageView(place, around)
+
+  around.moved = address => if (isOver) around.leave() else view.moved(address)
 
   private var closing = List.empty[() => Unit]
   listen(dom.window, "online")(_ => wake())
@@ -40,12 +47,13 @@ final class RemoteClient private (host: dom.Element, again: String, address: () 
   listen(dom.document, "visibilitychange")(_ => if (!dom.document.hidden) wake())
   listen(dom.window, "pagehide")(event => leave(event.asInstanceOf[js.Dynamic].persisted.asInstanceOf[Boolean]))
   listen(dom.window, "pageshow")(event => if (event.asInstanceOf[js.Dynamic].persisted.asInstanceOf[Boolean]) wake())
+  "pointerdown keydown input".split(" ").foreach(event => listen(host, event)(_ => use()))
   private val ticking = dom.window.setInterval(() => if (isWelcome) probe(), PingEvery)
 
   private def listen(target: dom.EventTarget, name: String)(handler: dom.Event => Unit): Unit = {
     val listener: js.Function1[dom.Event, Unit] = event => handler(event)
-    target.addEventListener(name, listener)
-    closing ::= (() => target.removeEventListener(name, listener))
+    target.addEventListener(name, listener, true)
+    closing ::= (() => target.removeEventListener(name, listener, true))
   }
 
   private def later(delay: Double)(task: => Unit): Int = {
@@ -73,6 +81,9 @@ final class RemoteClient private (host: dom.Element, again: String, address: () 
   private def take(next: Start): Unit = {
     start = next
     texts = next.texts
+    alive = next.alive
+    every = next.every
+    asked = js.Date.now()
   }
 
   private def connect(): Unit = if (!isOver && socket == null) {
@@ -126,7 +137,7 @@ final class RemoteClient private (host: dom.Element, again: String, address: () 
     var values = ("window", window.innerWidth.toInt.toString + "x" + window.innerHeight.toInt) :: Nil
     values ::= ("zone", if (js.isUndefined(zone)) "" else zone.toString)
     values ::= ("language", if (lang.isEmpty) window.navigator.language else lang)
-    values ::= ("address", address())
+    values ::= ("address", around.address)
     values ::= ("ticket", start.nn.ticket)
     values ::= ("version", Version)
     if (page.nonEmpty) {
@@ -264,6 +275,20 @@ final class RemoteClient private (host: dom.Element, again: String, address: () 
     if (js.isUndefined(text)) "" else text.asInstanceOf[String]
   }
 
+  // --- the session ------------------------------------------------------------------------------------------------------
+
+  /** The user does something. The HTTP session does not hear of it over the WebSocket, and would end in the middle of a
+    * long text: every now and then a request says so. Whoever does nothing makes none, and is signed out as elsewhere.
+    */
+  private def use(): Unit = if (every > 0 && asking == 0 && !isOver)
+    asking = later(math.max(0.0, asked + every - js.Date.now())) {
+      asking = 0
+      asked = js.Date.now()
+      val nothing: js.Function1[Any, Any] = _ => ()
+      val _ = js.Dynamic.global.fetch(alive, js.Dynamic.literal(cache = "no-store", credentials = "same-origin", redirect = "manual"))
+        .`then`(nothing, nothing)
+    }
+
   // --- leaving ----------------------------------------------------------------------------------------------------------
 
   /** The user goes to another page. A browser that keeps this one for the way back does so only without a connection. */
@@ -277,9 +302,11 @@ final class RemoteClient private (host: dom.Element, again: String, address: () 
     leave(isKept = false)
     isOver = true
     dom.window.clearTimeout(telling)
+    dom.window.clearTimeout(asking)
     dom.window.clearInterval(ticking)
     closing.foreach(_())
     closing = Nil
+    around.close()
     view.close()
     notice.hide()
   }
@@ -287,19 +314,23 @@ final class RemoteClient private (host: dom.Element, again: String, address: () 
 
 object RemoteClient {
 
-  /** Opens the page whose start is `json`, for the address in the browser's address line. */
+  /** Opens the page whose start is `json` for a window that it has to itself: its address is the one in the address line,
+    * and the history is the page's.
+    */
   def open(host: dom.Element, json: String): RemoteClient = {
     val start  = js.JSON.parse(json).asInstanceOf[Start]
-    val client = new RemoteClient(host, start.again, () => dom.window.location.pathname + dom.window.location.search)
+    val client = new RemoteClient(host, start.again, new WindowPlace)
     client.begin(start)
     client
   }
 
   /** Opens a page of the application whose start is at the address `start`, `/_remote/app/start` for one. `address` is
-    * the page's address in the application, empty for its first page.
+    * the page's address in the application, empty for its first page. The window's own stays as it is.
     */
-  def ask(host: dom.Element, start: String, address: String = ""): RemoteClient = {
-    val client = new RemoteClient(host, start, () => address)
+  def ask(host: dom.Element, start: String, address: String = ""): RemoteClient = ask(host, start, new Place(address))
+
+  private[client] def ask(host: dom.Element, start: String, around: Place): RemoteClient = {
+    val client = new RemoteClient(host, start, around)
     client.begin(null)
     client
   }
@@ -313,6 +344,8 @@ object RemoteClient {
   private trait Start extends js.Object {
     val socket: String
     val again: String
+    val alive: String
+    val every: Int
     val styles: String
     val ticket: String
     val latency: Int
