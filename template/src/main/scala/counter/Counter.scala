@@ -1,6 +1,5 @@
 package counter
 
-import com.anjunar.scalaee.property.Property
 import com.anjunar.scalaee.ui.dsl.DslLayer.render
 import com.anjunar.scalaee.ui.html.Button.{button, buttonType}
 import com.anjunar.scalaee.ui.html.ClassDsl.{classes, classes_=}
@@ -9,15 +8,17 @@ import com.anjunar.scalaee.ui.html.EventDsl.on
 import com.anjunar.scalaee.ui.html.Heading.heading
 import com.anjunar.scalaee.ui.html.Paragraph.paragraph
 import com.anjunar.scalaee.ui.html.TextComponent.text
+import com.anjunar.scalaee.ui.memory.remembered
 
 /** The page. Every browser tab has one of its own, on the server: `count` never leaves it, only the text of it does. */
 final class Counter extends ElementComponent:
   val tagName = "main"
 
-  private val count = Property(0)
-
   override def compose(): Unit =
     render(this) {
+      // A property like any other, and still what it was after the server was started again.
+      val count = remembered("count", 0)
+
       heading(1) { text("Counter") {} }
       paragraph {
         classes = Seq("count")

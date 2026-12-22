@@ -10,13 +10,19 @@ rmSync(copy, { recursive: true, force: true });
 mkdirSync(copy, { recursive: true });
 cpSync(`${root}template`, copy, { recursive: true, filter: from => !/[\\/]target$/.test(from) });
 const port = 4194;
-const sbt = spawn('sbt --server --no-colors run', { cwd: copy, shell: true, env: { ...process.env, PORT: String(port) }, stdio: ['ignore', 'pipe', 'inherit'] });
+let sbt;
+const start = () => new Promise((resolve, reject) => {
+  sbt = spawn('sbt --server --no-colors run', { cwd: copy, shell: true, env: { ...process.env, PORT: String(port) }, stdio: ['ignore', 'pipe', 'inherit'] });
+  sbt.stdout.on('data', data => { process.stdout.write(data); if (String(data).includes('The counter is at')) resolve(); });
+  sbt.on('exit', code => reject(new Error(`sbt ended with ${code}.`)));
+});
+const stop = () => {
+  if (process.platform === 'win32') execSync(`taskkill /pid ${sbt.pid} /t /f`, { stdio: 'ignore' });
+  else sbt.kill();
+};
 let browser;
 try {
-  await new Promise((resolve, reject) => {
-    sbt.stdout.on('data', data => { process.stdout.write(data); if (String(data).includes('The counter is at')) resolve(); });
-    sbt.on('exit', code => reject(new Error(`sbt ended with ${code}.`)));
-  });
+  await start();
   browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
   const errors = [];
@@ -25,12 +31,21 @@ try {
   for (let click = 1; click <= 3; click++) await page.getByRole('button', { name: 'One more' }).click();
   await page.getByText('3', { exact: true }).waitFor();
   await page.screenshot({ path: `${root}target/template.png` });
+  // The server is gone, and comes back: the page is still where it was.
+  await page.waitForTimeout(1000);
+  stop();
+  await start();
+  // Until it is back, the page says so, and a click does nothing.
+  await page.locator('[data-remote-state=connected]').waitFor({ timeout: 60_000 });
+  await page.getByRole('button', { name: 'One more' }).click();
+  await page.getByText('4', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'From the beginning' }).click();
   await page.getByText('0', { exact: true }).waitFor();
-  if (errors.length) throw new Error(errors.join('\n'));
+  // What a browser says by itself while the server is away.
+  const unexpected = errors.filter(error => !/WebSocket|ERR_CONNECTION|Failed to load resource/.test(error));
+  if (unexpected.length) throw new Error(unexpected.join('\n'));
   console.log('The template runs.');
 } finally {
   await browser?.close();
-  if (process.platform === 'win32') execSync(`taskkill /pid ${sbt.pid} /t /f`, { stdio: 'ignore' });
-  else sbt.kill();
+  stop();
 }
