@@ -325,3 +325,33 @@ test('a server without a secret has nothing of it, and says so', async ({ page, 
     await expect(names(page)).toHaveCount(2);
   } finally { java.kill(); }
 });
+
+test('a table that the user has scrolled shows the same rows after a restart', async ({ page, net }, info) => {
+  test.slow();
+  const port = 4500 + info.workerIndex % 100;
+  net.port = port;
+  let java = await startServer(port);
+  try {
+    await page.goto(`${net.address}/open/rows`);
+    await isState(page, 'connected');
+    const row = number => page.locator('[role=row]').filter({ has: page.getByText(`Person ${number}`, { exact: true }) });
+    await expect(row(0)).toBeVisible();
+    await page.locator('#go').click();
+    await expect(row(3000)).toBeInViewport();
+    await page.waitForTimeout(600);
+    const viewport = page.locator('.ui-table-viewport');
+    const top = await viewport.evaluate(it => it.scrollTop);
+    await page.evaluate(() => { window.isTheSame = true; });
+    await java.stop();
+    await isState(page, 'lost');
+    java = await startServer(port);
+    await isState(page, 'connected', { timeout: 20000 });
+    expect(await page.evaluate(() => window.isTheSame)).toBe(true);
+    // The heights of the rows before are what they are thought to be again: it is the place that is kept.
+    await expect.poll(async () => Math.abs(await viewport.evaluate(it => it.scrollTop) - top)).toBeLessThan(1500);
+    await expect.poll(() => viewport.evaluate(it => {
+      const area = it.getBoundingClientRect();
+      return [...it.querySelectorAll('.ui-table-row')].some(row => { const at = row.getBoundingClientRect(); return at.bottom > area.top + 10 && at.top < area.top + 10 && /Person \d+/.test(row.textContent); });
+    })).toBe(true);
+  } finally { java.kill(); }
+});
