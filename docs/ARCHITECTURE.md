@@ -289,8 +289,8 @@ a user who is blocked.
 
 **A session lives as long as its user works.** A container counts requests, and what goes over a WebSocket is none: somebody
 who writes for an hour in one page would be signed out in the middle of it. So the player asks for `alive` while its user
-does something, not more often than once in a third of the session's time, or in five minutes if that is shorter. A page that only changes by itself does not
-ask, so that a screen nobody sits at is signed out as everywhere. **ADR-R6.**
+does something, not more often than once in a third of the session's time, or in five minutes if that is shorter. A page that
+only changes by itself does not ask, so that a screen nobody sits at is signed out as everywhere. **ADR-R6.**
 
 **A page keeps what it was opened with.** A user whose rights change has pages with the old ones, unless the page asks, so
 each action checks the rights itself, as a resource of a REST interface does.
