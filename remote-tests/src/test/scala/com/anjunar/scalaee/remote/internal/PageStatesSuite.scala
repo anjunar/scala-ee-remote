@@ -22,6 +22,8 @@ class PageStatesSuite extends munit.FunSuite {
     val bytes = new String(Base64.getUrlDecoder.decode(text), UTF_8)
     assert(!bytes.contains("client") && !bytes.contains("ada"))
     assertEquals(states().read(states().sealer(None).seal(state), None), Reading.Found(state))
+    val some = state.copy(entries = state.entries.take(1), isAll = false)
+    assertEquals(states().read(states().sealer(None).seal(some), None), Reading.Found(some))
   }
 
   test("it is of no use to anybody else, and too old after its time") {

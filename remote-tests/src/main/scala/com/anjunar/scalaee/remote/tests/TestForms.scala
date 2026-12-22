@@ -33,7 +33,7 @@ object TestForms {
   private val release = System.getProperty("remote.release", "1").toInt
 
   val mapper: JsonMapper = JsonMapper.builder.access(AccessControl.permitAll)
-    .identity[Client](_.id).identity[NextClient](_.id).identity[Contact](_.id).build()
+    .identity[Client](_.id).identity[NextClient](_.id).identity[Contact](_.id).identity[Paper](_.id).build()
 
   final case class Record(version: Long, name: String, note: String, contacts: Vector[(UUID, String, String)], isIssued: Boolean)
 

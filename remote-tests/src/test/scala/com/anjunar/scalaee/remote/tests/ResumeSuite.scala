@@ -70,7 +70,7 @@ class ResumeSuite extends FunSuite {
     val from    = start(browser, path)
     val line    = browser.connect(from.socket)
     line.hello(from.ticket, path, "state" -> (text.dropRight(1) + "?"))
-    assert(line.expect("welcome").endsWith("\nlost: yes"))
+    assert(line.expect("welcome").endsWith("\nlost: all"))
     assertEquals(line.state(), "")
   }
 
@@ -101,7 +101,11 @@ class ResumeSuite extends FunSuite {
     line.say("bye")
     if (text.isEmpty) text = line.state()
     assert(text.nonEmpty && text.length <= 4000, text.length)
-    val next = open(browser, path, "state" -> text)
+    // The user hears of it.
+    val from = start(browser, path)
+    val next = browser.connect(from.socket)
+    next.hello(from.ticket, path, "state" -> text)
+    assert(next.expect("welcome").endsWith("\nlost: some"))
     val page = next.expect("[")
     assert(page.contains("searching 'Ada'") && page.contains("\"Anjunar\""), page)
     next.say("bye")

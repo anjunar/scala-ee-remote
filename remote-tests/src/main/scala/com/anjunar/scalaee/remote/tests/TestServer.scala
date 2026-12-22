@@ -3,6 +3,7 @@ package com.anjunar.scalaee.remote.tests
 import com.anjunar.scalaee.cdi.se.SeContainerInitializer
 import com.anjunar.scalaee.http.HttpServer
 import com.anjunar.scalaee.remote.cdi.RemoteCdi
+import com.anjunar.scalaee.remote.ember.EmberInput
 import com.anjunar.scalaee.remote.{Remote, RemotePages, RemoteSettings}
 import com.anjunar.scalaee.servlet.{Authentication, DispatcherType, FilterChain}
 import com.anjunar.scalaee.servlet.cdi.ServletCdi
@@ -81,17 +82,18 @@ final class TestServer(
   info.addServlet(Servlets.servlet("sessions", Sessions).addMappings("/login", "/logout", "/count"))
   info.addServlet(Servlets.servlet("client", Client).addMappings("/client", "/shell/*", "/client.js"))
 
+  info.addServlet(Servlets.servlet("pictures", TestDocuments.Pictures).addMappings("/pictures", "/pictures/*"))
   info.addServlet(Servlets.servlet("who", Who).addMapping("/who"))
   info.addFilter(Servlets.filter("sign-in", SignIn).setAsyncSupported(true))
   info.addFilterUrlMapping("sign-in", "/*", DispatcherType.Request)
 
   val forAll: RemotePages =
-    Remote.install(info, open(RemoteSettings().setName("open").setPath("/open").setAnonymous(true).setTitle("Open").setSecret(TestServer.Secret).setFormMapper(TestForms.mapper)))(TestPages.of)
+    Remote.install(info, open(RemoteSettings().setName("open").setPath("/open").setAnonymous(true).setTitle("Open").setSecret(TestServer.Secret).setFormMapper(TestForms.mapper).addIslands(TestIslands.code, EmberInput.code)))(TestPages.of)
 
   // Its states are of use for as long as it runs.
   Remote.install(info, RemoteSettings().setName("brief").setPath("/brief").setAnonymous(true).setGrace(1.second).setHiddenFor(1.second).setFormMapper(TestForms.mapper))(TestPages.of)
 
-  Remote.install(info, RemoteSettings().setName("resting").setPath("/resting").setAnonymous(true).setSecret(TestServer.Secret).setIdleFor(2.seconds).setFormMapper(TestForms.mapper))(TestPages.of)
+  Remote.install(info, RemoteSettings().setName("resting").setPath("/resting").setAnonymous(true).setSecret(TestServer.Secret).setIdleFor(2.seconds).setFormMapper(TestForms.mapper).addIslands(TestIslands.code))(TestPages.of)
 
   val shop: RemotePages =
     Remote.install(info, RemoteSettings().setName("shop").setPath(Shop.Home).setSecret(TestServer.Secret).setScopes(RemoteCdi(TestServer.container)))(Shop.of(TestServer.container))

@@ -91,7 +91,7 @@ class DeploymentSuite extends FunSuite {
 
   test("settings that cannot be are refused") {
     for (settings <- Seq(open.setName("a/b"), open.setName(""), open.setPath("shop"), open.setPath("/shop/"), open.setTexts(Map.empty), open.setMaxPages(0), open.setGrace(0.seconds), open.setSecret("short"),
-      open.setHiddenFor(0.seconds), open.setMaxStateSize(500 * 1024), open.setFormMapper(JsonMapper.builder.access(AccessControl.permitAll).validator(Strict).build())))
+      open.setHiddenFor(0.seconds), open.setMaxStateSize(1200 * 1024), open.setMaxMessageSize(256 * 1024), open.setFormMapper(JsonMapper.builder.access(AccessControl.permitAll).validator(Strict).build())))
       intercept[IllegalArgumentException](Remote.install(Servlets.deployment, settings)(TestPages.of))
   }
 

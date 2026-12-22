@@ -4,9 +4,11 @@
 //   remote        scala-ee-remote: the pages, their WebSocket, the document (4, 5). JVM. Its JAR has the linked player, so
 //                 that an application needs no Scala.js.
 //   remote-cdi    scala-ee-remote-cdi: CDI's beans in a page, in the page's own request and the browser's session (7.4). JVM.
+//   remote-ember  scala-ee-remote-ember: the editor Ember as a field of a page (7.7). JVM. Its JAR has the linked editor.
 //   player        scala-ee-remote-player: the browser's end (6) and the component that shows a remote page within a page of
 //                 the browser's. Scala.js.
 //   player-app    the program that `remote`'s JAR has. Not published.
+//   ember-island  the program that `remote-ember`'s JAR has: the editor in its element. Not published.
 //   shared        what both ends say to each other about the connection (5.2), a source directory of both.
 //   player-tests  a page in the browser that shows one of the server's, for the browser checks. Not published.
 //   remote-tests  the unit tests (MUnit) and the server of the browser checks (npm/browser-tests). Not published.
@@ -14,7 +16,7 @@
 //
 // Checks
 //   remoteTests/test   the server's end over real sockets
-//   playerCheck        the player's size against its budget (B-R1)
+//   playerCheck        the player's size against its budget (B-R1), and what the editor has
 //   reflectionCheck    scans the published JARs for reflection at run time (project/ReflectionScan.scala)
 //   npm/browser-tests  Playwright in Chromium, Firefox and WebKit; needs remoteTests/testServerClasspath and
 //                      playerTests/fastLinkJS
@@ -54,6 +56,7 @@ ThisBuild / scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked", "-Wu
 
 // Scala EE UI 1.3 is where a page can run without a browser (its module remote).
 lazy val uiV        = "1.3.0-SNAPSHOT"
+lazy val emberV     = "3.7.0"
 lazy val webSocketV = "1.1.0"
 lazy val servletV   = "1.1.0"
 lazy val mapperV    = "1.1.0"
@@ -145,12 +148,64 @@ lazy val remoteCdi = project
     )
   )
 
+/** The editor Ember in the browser, for an element of the page's (7.7). As the player, a classic script that the Closure
+  * compiler has made small; a browser takes it as a module as well.
+  */
+lazy val emberIsland = project
+  .in(file("ember-island"))
+  .enablePlugins(ScalaJSPlugin)
+  .settings(
+    name := "scala-ee-remote-ember-island",
+    notPublished,
+    scalaJSUseMainModuleInitializer := true,
+    Compile / mainClass := Some("com.anjunar.scalaee.remote.ember.client.EmberMain"),
+    scalaJSLinkerConfig ~= (_.withModuleKind(ModuleKind.NoModule).withESFeatures(_.withESVersion(ESVersion.ES2021)).withSourceMap(false)),
+    Compile / fullLinkJS / scalaJSLinkerConfig ~= (_.withClosureCompiler(true): @scala.annotation.nowarn),
+    libraryDependencies ++= Seq(
+      "com.anjunar" %% "scala-ee-ui-browser"                % uiV,
+      "com.anjunar" %% "scala-ee-ui-ember-document-control" % emberV,
+      "com.anjunar" %% "scala-ee-ui-ember-ribbon"           % emberV,
+      "com.anjunar" %% "scala-ee-ui-ember-browser-handles"  % emberV,
+      "com.anjunar" %% "scala-ee-ui-ember-page"             % emberV,
+      "com.anjunar" %% "scala-ee-ui-ember-icons"            % emberV
+    )
+  )
+
+/** The editor as a field of a page of the server's (7.7). */
+lazy val remoteEmber = project
+  .in(file("remote-ember"))
+  .dependsOn(remote)
+  .settings(
+    name := "scala-ee-remote-ember",
+    // The editor's icons (META-INF/licenses).
+    licenses += License.Apache2,
+    libraryDependencies += "com.anjunar" %% "scala-ee-ui-browser-forms" % uiV,
+    Compile / resourceGenerators += Def.task {
+      val _         = (emberIsland / Compile / fullLinkJS).value
+      val linked    = (emberIsland / Compile / fullLinkJS / scalaJSLinkerOutputDirectory).value
+      val converter = fileConverter.value
+      val jars      = (emberIsland / Compile / dependencyClasspath).value.map(entry => converter.toPath(entry.data).toFile)
+      val target    = (Compile / resourceManaged).value / "com" / "anjunar" / "scalaee" / "remote" / "ember"
+      val script    = target / "ember.js"
+      val styles    = target / "ember.css"
+      def sheet(module: String): String = {
+        val jar     = jars.find(_.getName.startsWith(s"scala-ee-ui-$module" + "_")).getOrElse(throw new MessageOnlyException(s"The editor's class path has no $module."))
+        val archive = new java.util.zip.ZipFile(jar)
+        try new String(archive.getInputStream(archive.getEntry(s"$module.css")).readAllBytes(), "UTF-8")
+        finally archive.close()
+      }
+      IO.write(script, IO.read(linked / "main.js"))
+      IO.write(styles, sheet("ember-toolbar") + "\n" + sheet("ember-ribbon") + "\n" + IO.read((emberIsland / baseDirectory).value / "src" / "main" / "css" / "ember.css"))
+      Seq(script, styles)
+    }.taskValue
+  )
+
 lazy val testServerClasspath = taskKey[File]("Writes the test server's class path to target/test-server.classpath, for npm/browser-tests.")
 
 /** The unit tests and the server of the browser checks. */
 lazy val remoteTests = project
   .in(file("remote-tests"))
-  .dependsOn(remoteCdi)
+  .dependsOn(remoteCdi, remoteEmber)
   .enablePlugins(ScalaEeCdiPlugin)
   .settings(
     name            := "scala-ee-remote-tests",
@@ -164,6 +219,8 @@ lazy val remoteTests = project
       "com.anjunar"   %% "scala-ee-ui-browser-router"   % uiV,
       "com.anjunar"   %% "scala-ee-ui-browser-viewport" % uiV,
       "com.anjunar"   %% "scala-ee-ui-rest"             % uiV,
+      // The documents of Ember's editor on the server (7.7).
+      "com.anjunar"   %% "scala-ee-ui-ember-document-formats" % emberV,
       // Forms over its entities (5.4), without a database.
       "com.anjunar"   %% "scala-ee-orm-json-mapper"     % ormV   % Test,
       "org.scalameta" %% "munit"                        % munitV % Test
@@ -177,14 +234,14 @@ lazy val remoteTests = project
     }
   )
 
-lazy val publishedProjects = Seq("remote", "remoteCdi", "player")
+lazy val publishedProjects = Seq("remote", "remoteCdi", "remoteEmber", "player")
 
 lazy val reflectionCheck = taskKey[Unit]("Reads the class files of the published JARs and fails where one uses reflection at run time.")
 lazy val playerCheck     = taskKey[Unit]("The player's size against its budget, 60 KiB with gzip (B-R1).")
 
 lazy val root = project
   .in(file("."))
-  .aggregate(remote, remoteCdi, player, playerApp, playerTests, remoteTests)
+  .aggregate(remote, remoteCdi, remoteEmber, player, playerApp, emberIsland, playerTests, remoteTests)
   .settings(
     name := "scala-ee-remote-root",
     notPublished,
@@ -195,14 +252,21 @@ lazy val root = project
       ReflectionScan.run(jars.map(jar => converter.toPath(jar).toFile), Nil, (ThisBuild / baseDirectory).value / "target" / "reflection-scan.txt", streams.value.log)
     },
     playerCheck := Def.uncached {
-      val _     = (remote / Compile / managedResources).value
-      val file  = (remote / Compile / resourceManaged).value / "com" / "anjunar" / "scalaee" / "remote" / "player.js"
-      val bytes = new java.io.ByteArrayOutputStream
-      val zip   = new java.util.zip.GZIPOutputStream(bytes)
-      zip.write(IO.readBytes(file))
-      zip.close()
-      val kib = bytes.size / 1024.0
-      streams.value.log.info(f"The player has $kib%.1f KiB with gzip, ${file.length / 1024.0}%.1f KiB without.")
-      if (kib > 60) throw new MessageOnlyException("The player is larger than its budget of 60 KiB.")
+      val _      = (remote / Compile / managedResources).value
+      val _      = (remoteEmber / Compile / managedResources).value
+      val log    = streams.value.log
+      val player = (remote / Compile / resourceManaged).value / "com" / "anjunar" / "scalaee" / "remote" / "player.js"
+      val editor = (remoteEmber / Compile / resourceManaged).value / "com" / "anjunar" / "scalaee" / "remote" / "ember" / "ember.js"
+      def size(name: String, file: File): Double = {
+        val bytes = new java.io.ByteArrayOutputStream
+        val zip   = new java.util.zip.GZIPOutputStream(bytes)
+        zip.write(IO.readBytes(file))
+        zip.close()
+        val kib = bytes.size / 1024.0
+        log.info(f"The $name has $kib%.1f KiB with gzip, ${file.length / 1024.0}%.1f KiB without.")
+        kib
+      }
+      size("editor", editor)
+      if (size("player", player) > 60) throw new MessageOnlyException("The player is larger than its budget of 60 KiB.")
     }
   )

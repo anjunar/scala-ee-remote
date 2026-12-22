@@ -122,11 +122,11 @@ final class Visitor(server: String) {
 
     def applied: Int = all.lastOption.fold(0)(_.drop(1).takeWhile(_.isDigit).toInt)
 
-    /** The element with this id, and the rule under which it listens. */
+    /** The element with this id, and the rule under which it listens: the last one, where it has one of the form's own before. */
     private def element(id: String, event: String): (Int, Int) = {
-      val found = s"""\\[(\\d+),"[a-z]+",\\[[^\\]]*"id","$id".*?\\["$event"(?:,(\\d+))?""".r.findFirstMatchIn(all.mkString)
+      val found = s"""\\[(\\d+),"[a-z-]+",\\[[^\\]]*"id","$id".*?\\["$event"(?:,(\\d+))?(?:,"$event",(\\d+))?""".r.findFirstMatchIn(all.mkString)
         .getOrElse(throw new AssertionError(s"There is no '$id' in ${all.mkString}"))
-      (found.group(1).toInt, Option(found.group(2)).fold(0)(_.toInt))
+      (found.group(1).toInt, Option(found.group(3)).orElse(Option(found.group(2))).fold(0)(_.toInt))
     }
 
     def message(id: String, event: String = "click"): String = {
@@ -140,11 +140,14 @@ final class Visitor(server: String) {
     private var edits = 0
 
     /** Types into the field with this id. */
-    def enter(id: String, value: String): Unit = {
+    def enter(id: String, value: String): Unit = say(edit(id, value))
+
+    /** The message with which the player says it. */
+    def edit(id: String, value: String, isText: Boolean = true): String = {
       val (node, rule) = element(id, "input")
       number += 1
       edits += 1
-      say(s"""[$number,$applied,[$node,$edits,"$value"],"input",[],$node,$rule]""")
+      s"""[$number,$applied,[$node,$edits,${if (isText) s"\"$value\"" else value}],"input",[],$node,$rule]"""
     }
 
     /** The browser has gone to another address. */

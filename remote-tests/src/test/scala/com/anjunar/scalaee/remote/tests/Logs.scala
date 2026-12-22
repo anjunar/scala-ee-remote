@@ -11,7 +11,7 @@ object Logs {
   def during(body: => Unit): Seq[String] = {
     val messages = new ConcurrentLinkedQueue[String]
     val handler  = new Handler {
-      def publish(record: LogRecord): Unit = { val _ = messages.add(record.getMessage) }
+      def publish(record: LogRecord): Unit = { val _ = messages.add(record.getMessage + Option(record.getThrown).fold("")(error => s" $error")) }
       def flush(): Unit                    = ()
       def close(): Unit                    = ()
     }

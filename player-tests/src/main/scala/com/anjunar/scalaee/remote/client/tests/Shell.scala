@@ -32,7 +32,9 @@ object Shell {
         Route.lasting("/routes/*") { _ =>
           shown.set(shown.get + 1)
           page(remoteView("/_remote/open/start"))
-        }
+        },
+        Route.lasting("/island")(_ => page(remoteView("/_remote/open/start"))),
+        Route.lasting("/document")(_ => page(remoteView("/_remote/open/start")))
       ),
       dom.window.location.pathname + dom.window.location.search + dom.window.location.hash,
       RouterConfig(basePath = "/shell")

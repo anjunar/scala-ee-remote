@@ -27,11 +27,13 @@ object Client {
   private def page(): Tag = {
     val count = Property(0)
     val shown = Property(true)
+    val query = dom.window.location.search
+    val inner = if (query.isEmpty) "/open/inside" else scala.scalajs.js.URIUtils.decodeURIComponent(query.drop(1))
     new Tag("main")({
       tag("button", "local-add") { on("click")(_ => count.set(count.get + 1)); text("add here") {} }
       tag("p", "local-count") { text(count.map(_.toString)) {} }
       tag("button", "toggle") { on("click")(_ => shown.set(!shown.get)); text("toggle") {} }
-      when(shown) { remoteView("/_remote/open/start", "/open/inside") }
+      when(shown) { remoteView("/_remote/open/start", inner) }
     })
   }
 }

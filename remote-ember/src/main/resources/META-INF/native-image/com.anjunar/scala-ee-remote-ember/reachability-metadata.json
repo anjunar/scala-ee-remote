@@ -1,0 +1,6 @@
+{
+  "resources": [
+    { "glob": "com/anjunar/scalaee/remote/ember/ember.js" },
+    { "glob": "com/anjunar/scalaee/remote/ember/ember.css" }
+  ]
+}
