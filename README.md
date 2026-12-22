@@ -19,7 +19,7 @@ Scala 3. The family's entry on GitHub, with a link to every library: [anjunar/sc
 libraryDependencies += "com.anjunar" %% "scala-ee-remote" % "0.9.0-SNAPSHOT"
 ```
 
-It brings Scala EE UI, Scala EE Servlet and Scala EE WebSocket. The browser's part is in its JAR, 22 KiB with gzip. It needs
+It brings Scala EE UI, Scala EE Servlet and Scala EE WebSocket. The browser's part is in its JAR, 25 KiB with gzip. It needs
 sbt 2.1 and Scala 3.9.0 or later; the family is built and checked on JDK 25.
 
 ## A first example
@@ -54,7 +54,8 @@ HttpServer.builder.addHttpListener(8080, "127.0.0.1").setHandler(container.start
   up no other page.
 - **An interruption loses nothing.** The browser connects again by itself. What the user typed meanwhile is there, on both
   ends, and the cursor is where it was. An order goes out once.
-- **It ends.** With the window, with the login, and when its browser does not come back within a minute.
+- **It ends.** With the window, with the login, when its browser does not come back within a minute, and when nobody uses it for
+  long. Then it is [built again](#a-page-that-comes-back) as soon as the user is back.
 - **It belongs to one browser.** Nobody else reaches it. By default it opens only for somebody who is signed in, with what
   authenticates the deployment's requests.
 
@@ -94,6 +95,61 @@ fileUpload(file => customers.read(file.inputStream)) { accept(".csv", "text/csv"
 
 A user who works in a page stays signed in, and one who does nothing is signed out as elsewhere. Signing out ends all pages.
 
+## A page that comes back
+
+A page is built again when the server was started again, also with a new release, when the user loads it again, and when its
+tab was hidden for more than five minutes. What the user had entered in a form and not saved is there again, with the cursor where
+it was. A form over a model does that by itself:
+
+```scala
+form(customer) {
+  input(_.name) {}
+  arrayForm(_.contacts) { input(_.phone) {} }
+  on("submit", EventRule.prevent) { _ => service.save(customer); Form.saved() }   // for a form that stays open
+}
+```
+
+Everything else that should come back gets a name:
+
+```scala
+val tab    = remembered("customer.tab", Tab.Contacts)     // a Property like any other
+val search = remembered("customers.search", "")
+```
+
+If somebody else has saved the record in the meantime, the form shows theirs and offers what was entered: nothing is
+overwritten. After saving, nothing comes back. Passwords, codes and card data never leave the page; a field of another kind
+that should not either says `Control.secret()`. The form's notice is `div.ui-form-notice`, for the application to style, and
+`FormNotice.translations` has its texts in German.
+
+**The application needs a secret for it.** The browser keeps the entries, encrypted, and nobody but this server reads them:
+
+```scala
+RemoteSettings().setSecretFile(Path.of("data", "remote.key"))    // the first start makes the file; keep it out of the repository
+```
+
+Two servers behind one address need the same secret. Without one everything works but the restart.
+
+**Entities of Scala EE ORM need a mapper** that takes references as they are:
+
+```scala
+object References extends EntityResolver:
+  private val root = Reflection.of[Root]
+  def resolve(requests: Seq[ReferenceRequest]): Seq[Resolution] = requests.map { request =>
+    if request.held.nonEmpty then Resolution.Existing(request.held.get)
+    else if request.actual.isSubclassOf(root) then Resolution.Existing(Ref[Root](request.id.asInstanceOf[UUID]))
+    else Resolution.New                                          // a row that the user has added
+  }
+
+RemoteSettings().setFormMapper(
+  OrmJson.configureClient(JsonMapper.builder.access(AccessControl.permitAll).javaTime()).resolver(References).build()
+)
+```
+
+A reference that the user had changed comes back with its id and is not loaded: a page that shows more of it than the id asks for it.
+
+A page that has to go on without its user, a display on a wall for one, says so: `Remote.keepOpen()` in a component keeps the
+page running for as long as the component is there.
+
 ## Settings
 
 ```scala
@@ -102,6 +158,7 @@ RemoteSettings()
   .setUser(request => signedIn(request))           // else the request's remoteUser
   .addStyles("/files/office.css")
   .setGrace(2.minutes)                             // how long a page waits for its browser
+  .setHiddenFor(10.minutes).setIdleFor(1.hour)     // how long a page runs that nobody uses
   .setMaxPagesPerSession(10)
   .setLatency(300.millis)                          // for development: as on a slow connection
 ```
@@ -134,7 +191,7 @@ An application that is only shown this way needs no documents of its own: `setDo
 | Tables, forms and most controls of Scala EE UI | work; the keyboard within a table and its editors do not yet |
 | Addresses and navigation, also within an application of the browser's; services from CDI; files there and back | works in the same browsers |
 | Windows and notifications of Scala EE UI | open, close and hold forms; moving and centring them does not work yet |
-| A page that survives a restart of the server | next; today the user loads it again |
+| A page that is built again after a restart, a release, a reload or a longer absence | works in the same browsers |
 | Measuring, focus and dialogs from the server, parts that run in the browser | planned |
 
 The design, with the reasons for it, is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

@@ -5,9 +5,14 @@
 The first version, a preview.
 
 * `Remote.install` adds pages that run on the server to a servlet deployment: the document, the browser's part from this
-  library's own JAR (22 KiB with gzip), and a WebSocket. The application needs no Scala.js.
+  library's own JAR (25 KiB with gzip), and a WebSocket. The application needs no Scala.js.
 * A page goes on after an interruption, with what the user has typed meanwhile, the focus and the cursor. It waits a minute for its
   browser, and ends with the window, with the login and with the deployment.
+* A page is built again after a restart, a new release, a reload or a longer absence, with what the user had entered in forms over
+  models and in `remembered` values, the cursor and the scroll positions. The browser keeps that, encrypted with the application's secret
+  (`setSecretFile`), without passwords. A record that somebody else has saved meanwhile is shown as it is, and the user decides.
+* A page that is hidden for five minutes or that nobody uses for thirty ends on the server, and is back with the first touch;
+  `Remote.keepOpen()` keeps one running. With too many tabs, the one that was not seen for the longest time goes.
 * A page opens for who is signed in and holds a ticket of the document's; `setAnonymous(true)` opens it for everybody.
 * Limits for pages, nodes, messages and what waits; a warning with the stack when a handler takes long.
 * A page's router drives the browser's address, history, scrolling and head. Back is where the user was, scrolled as it was.

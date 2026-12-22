@@ -1,14 +1,16 @@
 # Scala EE Remote: architecture
 
-Draft 0.2, 2026-12-22. A member of the Scala EE family: pages of Scala EE UI that run on the server, for a browser that
+Draft 0.3, 2026-12-22. A member of the Scala EE family: pages of Scala EE UI that run on the server, for a browser that
 shows them over a WebSocket. Decided by the owner on 2026-12-22. Ids: decisions `ADR-Rn`, budgets `B-Rn` (the plan's),
 evidence `E-Rn`.
 
-**Status.** The plan's packages R3 and R4 are built and checked. R3 (`docs/evidence/E-R3-runtime-and-player.md`): the
+**Status.** The plan's packages R3, R4 and R5 are built and checked. R3 (`docs/evidence/E-R3-runtime-and-player.md`): the
 document, the player in the server's JAR, the endpoint, tickets, going on after an interruption, limits, goodbyes, and the
 player as a component. R4 (`docs/evidence/E-R4-navigation-services-files.md`): addresses and the way back, a session that
-lives as long as its user works, services from CDI, files. Not there yet: a page that survives a restart of the server (R5), measuring and commands to the browser (R6), parts that run in the browser (R7), the load test and the security review
-(R8). Nothing is released.
+lives as long as its user works, services from CDI, files. R5 (`docs/evidence/E-R5-pages-that-come-back.md`): a page that
+is built again with what its user had entered, after a restart, a release, a reload, or a tab that was hidden for long. Not
+there yet: measuring and commands to the browser (R6), parts that run in the browser (R7), the load test and the security
+review (R8). Nothing is released.
 
 ## 1. Purpose and scope
 
@@ -41,7 +43,8 @@ browser window                                   server
 ```
 
 A `RemotePage` is one page in one browser window. A `RemoteLine` is one connection. A page outlives its connection for a
-while, and a connection has at most one page.
+while, and a connection has at most one page. What is on the user's screen outlives the page: the browser keeps what the user
+had entered, and the next page begins with it (5.4, 6.7).
 
 ## 3. The build
 
@@ -56,7 +59,7 @@ while, and a connection has at most one page.
 `shared` holds what both ends say about the connection (5.2) and is a source directory of both. `template` is an
 application of its own.
 
-The player is linked when `remote`'s resources are made, as a classic script. The Closure compiler makes it 22 KiB with gzip;
+The player is linked when `remote`'s resources are made, as a classic script. The Closure compiler makes it 25 KiB with gzip;
 Scala.js has deprecated that compiler, and without it the player had 36 KiB when it had 19 with it. Both are within B-R1, 60 KiB (`playerCheck`).
 A few things keep it small, and undoing one of them is easy to overlook: no `Map` and no `Vector` in what the player
 reaches, no interpolated number that brings the formatter, no `split`, which brings a regular expression's whole engine
@@ -78,6 +81,10 @@ descriptions: built before, not changed afterwards.
 | `documents` | yes | Whether the application has documents of its own (6.5) |
 | `user`, `anonymous` | `remoteUser`, no | Who somebody is, and whether a page opens for nobody in particular (7) |
 | `grace` | 60 s | How long a page waits for its browser |
+| `hiddenFor`, `idleFor` | 5 min, 30 min | How long a page runs that is hidden, or whose user does nothing (5.5) |
+| `secrets` | none | `setSecretFile(path)` or `setSecret(secret, before*)`: what closes the state that the browsers keep (5.4). Without one, a restart loses what was entered and not saved, and the log says so |
+| `stateLifetime`, `maxStateSize` | 1 day, 256 KiB | 5.4 |
+| `formMapper` | made from the models | The JSON mapper that writes down a form's model (5.4) |
 | `maxPagesPerSession`, `maxPages`, `maxNodes` | 20, 10 000, 50 000 | 7.3 |
 | `maxMessagesPerSecond` | 200 | On the average, twice as many at once. More is read later, not refused |
 | `busyWarning` | 10 s | 5.3 |
@@ -151,8 +158,11 @@ others are words about the connection: the word, and a line `name: value` for ea
 
 | Word | From | Values |
 |---|---|---|
-| `hello` | browser, first | `version`, `ticket`, `address`, `language`, `zone`, `window`; coming back, `page` and `applied` |
-| `welcome` | server | `page`, the page's name |
+| `hello` | browser, first | `version`, `ticket`, `address`, `language`, `zone`, `window`; coming back, `page` and `applied`; `state`, what the browser has kept; `hidden: yes` |
+| `welcome` | server | `page`, the page's name; `lost: yes`, when what the browser had kept is of no use |
+| `state` | server | `data`, for the browser to keep instead of what it has; empty when there is nothing to keep |
+| `hidden`, `visible` | browser | The page is behind another tab, or in front again |
+| `left` | server | Something the user had entered is kept, and no form of the page shows it |
 | `ping`, `pong` | browser, server | |
 | `failed` | server | A handler has failed; the page goes on |
 | `bye` | browser | The window is closed or goes elsewhere |
@@ -161,15 +171,16 @@ others are words about the connection: the word, and a line `name: value` for ea
 | Reason | When | What the player does |
 |---|---|---|
 | `ticket` | It is too old, or from before a restart | Gets another start and tries again |
-| `stop` | The server stops | Tries again until it is back |
-| `gone` | The server has the page no longer | Says so, with a button to load it again |
+| `stop` | The server stops | Tries again until it is back, and gets the page built again |
+| `parked` | Nobody has used the page for long | Waits for the user, and gets it built again |
+| `gone` | Nobody came back within `grace` | It is not there to hear it. Coming back later it gets the page built again |
 | `version` | The player is another version's | The same |
 | `elsewhere` | Another connection has the page | The same |
 | `limit` | 7.3 | Says so |
 | `login` | The session has ended | Says so |
 | `broken`, `protocol` | The page cannot go on; the message was none | Says so |
 
-The version is the words' and the page's messages' together, `1.2`. A `hello` of another version gets `goodbye version` and
+The version is the words' and the page's messages' together, `2.2`. A `hello` of another version gets `goodbye version` and
 is not read further.
 
 **They are lines and not JSON.** `hello` is what a stranger says first, and lines are read in ten lines of code that both ends
@@ -195,18 +206,82 @@ queue, and what the server keeps for a page that comes back is limited by the sa
 larger. **ADR-R2.** (The plan had kept
 every batch that was not confirmed, and the whole page above a limit. This is simpler, and it helps before anything breaks.)
 
-**It ends** when the browser says `bye`, after `grace` without a browser, with its HTTP session, when the deployment stops,
-when it has too many nodes, when its first turn fails, and when the browser says what no player says. Its components are
+**It ends** when the browser says `bye`, after `grace` without a browser, when nobody uses it (5.5), with its HTTP session,
+when the deployment stops, when it has too many nodes, when its first turn fails, and when the browser says what no player says. Its components are
 unmounted in its own last turn, after a handler that may be running. A second connection for the same page takes it over,
 and the first gets `elsewhere`.
 
 **A handler that fails** goes to `errors`. The player says that it did not work, and the page goes on with whatever the
 handler had changed.
 
+### 5.4 What a page leaves behind
+
+A page's components are gone with it. What the user had entered and not saved is not: the browser has it, and a page that is
+built again begins with it. Scala EE UI knows what that is (its ARCHITECTURE 12.9): the entries of each form over a model, and
+every value that a component asks for with `remembered`. Here is who carries it from one page to the next.
+
+**The browser gets it soon after each change.** At the end of a turn the page looks at what it would lose, at most every
+500 ms, and less often where the look takes long, so that it never takes more than a twentieth of the page's time. If something is different it sends `state`. A server that stops, and
+a page that ends because nobody uses it, look once more and send it before the `goodbye`. So an ordinary restart loses
+nothing. A server that is killed loses at most what was entered in the last half second before; and what the user typed into a
+field that is on the screen not even then (6.7).
+
+**What is in it**: the page's path, and for each form a JSON document by `formMapper` with what the model was when the form got
+it and what differs since. It is what the page after this one compares with:
+
+| The model in the next page | |
+|---|---|
+| is what it was | It has the entries, before its fields are there |
+| has everything that was entered | It was saved. There is nothing to do |
+| is the same record, and changed meanwhile | It is shown as it is now, and the user decides: "Use my entries" or "Discard" |
+| is another record | They wait for theirs |
+
+Which record it is, the mapper's identity says; a model without one is compared by what is in it. A new record has no identity, or
+one that is made up for each page. A member that a release has added or removed says nothing about whether the model has changed, and what was
+entered in one that is gone is left out, which the form tells the user. A version (`version`) is a member like others, so that an entity
+which somebody has saved is one that has changed.
+
+**Nothing is written over.** An entry goes into the model of the page and nowhere else. Saving is the user's click as ever, with
+the version that the user has seen.
+
+**It ends** when the form is saved and closed, or says `Form.saved()` and stays open; when the user discards it; when the user
+goes to another path and no form of that page has asked for it; and a day after it was written.
+
+**A form's mapper.** The built-in one writes any model that Reflection describes, with the identities that the mapper finds by itself. A model whose
+members refer to records of a database needs one that takes a reference as it is, without asking the database: the README has the one
+for Scala EE ORM. It must not validate, since what is half entered is not valid. A model that the mapper cannot write is left out, and the
+log says so once.
+
+**Nobody reads it but this server.** It is encrypted (AES-256-GCM), with a key that is made for each page from the secret,
+and says for which application, user and path it is and until when. A state that is somebody else's is dropped without a word; one that is too old, or that was
+written with a secret this server does not have, is `lost`, and the player says that not everything could be restored. `setSecret(secret, before)` changes the
+secret without a loss. All servers of an application have the same one.
+
+**Never in it**: a password, a code that is good for once, a card's data (the field's `type` and `autocomplete` say so), and any other field with
+`Control.secret()`.
+
+**How large**: 256 KiB as they go over the wire, more than a very large form has. What is larger loses its largest entry, and the log says which.
+
+### 5.5 A page nobody uses
+
+An open page costs memory, and tabs stay open for days. After five minutes behind another tab, or 30 without a touch, the server
+sends the page's state and ends it with `parked`. On the screen it stays as it is, and with the first touch it is built again. Not parked is a page that
+is busy, one whose user is sending or loading a file, and one with a component that says `Remote.keepOpen()`: a display on a wall,
+or work whose end the user waits for.
+
+**With too many pages, a hidden one goes** before a new one is refused: of the same browser's, or of all where all are too many, the one
+that nobody has seen for the longest time. `limit` is for the case that none can go.
+
+### 5.6 The end of the server
+
+When the deployment stops, no page is opened any more, and each one that is open sends its state and `goodbye stop`. The deployment waits
+for them, two seconds at the most: a handler that takes longer keeps the others from nothing. The players try again at once and then less and less often (6.1), so that the next server has its
+users back within seconds, each page built again (6.7).
+
 ## 6. The browser's side
 
 `RemoteClient` opens the page in an element and keeps the connection. On the element, `data-remote-state` is `connecting`,
-`connected`, `lost` or `over`, and `data-remote-reason` says why it is over, for the application's styles and tests.
+`connected`, `lost`, `parked` or `over`, and `data-remote-reason` says why it is over, for the application's styles and tests.
 
 ### 6.1 Losing the connection
 
@@ -226,12 +301,14 @@ redirect or a page of HTML mean that nobody is signed in any more.
 ### 6.2 The way back
 
 A browser keeps a page for the way back only without a connection. On `pagehide` with `persisted` the player closes it and
-says no `bye`; on `pageshow` it connects again, and within the grace period the page is where it was. Leaving for good says
-`bye`, and the server ends the page at once.
+says no `bye`; on `pageshow` it connects again, and within the grace period the page is where it was, afterwards it is built
+again. Leaving for good says `bye`, and the server ends the page at once.
 
 ### 6.3 Tabs
 
-A page's name is in the window's memory and nowhere else. A duplicated tab has none and opens a page of its own.
+A page's name is in the window's memory and nowhere else. A duplicated tab has none and opens a page of its own. What the page
+had to keep is in `sessionStorage`, for a document that is loaded again. A duplicated tab gets a copy of it: it begins with the same
+entries, and from then on each has its own.
 
 ### 6.4 What the player says
 
@@ -268,6 +345,29 @@ and for a document that is loaded again (`sessionStorage`).
 **A place in the page is the browser's own way.** `<a href="#here">` makes an entry without the page. The player gives it a
 name and tells the page.
 
+### 6.7 A page that is built again
+
+The browser comes back, and the server has the page no longer: it was stopped, the page was parked, or the way back took longer than
+`grace`. Then `hello` with the address and the kept state opens another page, without a word to the user.
+
+**What is on the screen stays there** until the new page can take its place. The new one is played into an element that is not
+shown, and is shown when it has everything that has to go there: the field with the cursor, the fields that the user has filled in, the
+places that are scrolled, and at least half as much text. That is for a page whose lists come later. After 700 ms it is shown in any case.
+
+**Then it gets what only the browser knew**: what was typed since the state that the server sent last, a password that is still in its
+field, what is in fields outside of a form, the cursor with its selection, and how far everything is scrolled. An element is found by its
+`id`, a field by its `name` and which one of that name it is, anything else by its place. A value goes in as if it was typed again, so that
+the page hears of it. What has no place yet is tried again with each change for five seconds, and scrolling only until the
+user scrolls.
+
+**What was typed waits where the form waits.** If somebody has saved the record meanwhile, the form shows theirs, and a value from the screen
+is an entry like the others: it goes in when the user takes the entries over.
+
+**What the user is told**: nothing, if everything is there. After a reload the form says "What you entered and had not saved is back", with
+"Discard", as nobody expects that of a page that is loaded again. If something is lost, or no form shows what is kept, the player says so.
+
+**A page that cannot be shown with what was kept** within its first ten seconds, forgets it, so that loading it again helps.
+
 ## 7. Who may do what
 
 ### 7.1 Tickets and owners
@@ -276,7 +376,7 @@ A page belongs to the browser's HTTP session, by a random name that Remote keeps
 it, not even with its name. The session's id is not used, so that it can change at the login.
 
 A page opens for a ticket, which only the document and the start give out: until when it is valid (a day), signed for this
-owner and this application with a secret of the process. It keeps somebody who can make a browser open a WebSocket from
+owner and this application with a secret of the process. After a restart the player gets another one by itself. It keeps somebody who can make a browser open a WebSocket from
 opening pages, together with the check of the origin, which is Scala EE WebSocket's.
 
 Without a user there is no document, no start and no handshake, all 403, unless `setAnonymous(true)`. A page of nobody's
@@ -299,7 +399,8 @@ each action checks the rights itself, as a resource of a REST interface does.
 
 | Limit | |
 |---|---|
-| Pages of a browser, of the application | The next gets `limit` |
+| Pages of a browser, of the application | A hidden one is parked (5.5); the next gets `limit` where none can be |
+| What a page keeps in its browser | 256 KiB; the server keeps nothing of it |
 | Nodes of a page | It ends with `limit`, and the log says so |
 | Messages | Read more slowly |
 | One message | 512 KiB |
@@ -361,7 +462,7 @@ text. `accept` refuses by name and type and proves nothing about the content.
 | Check | What |
 |---|---|
 | `remoteTests/testFull` | The server's end over real sockets: visitors that keep to the protocol, and others. sbt 2's `test` leaves out what it takes for unchanged |
-| `npm/browser-tests` | The player and the server in Chromium, Firefox and WebKit, with a network between them that a test cuts, delays or silences |
+| `npm/browser-tests` | The player and the server in Chromium, Firefox and WebKit, with a network between them that a test cuts, delays or silences, and a server that it stops, kills and starts |
 | `npm/browser-tests/template.mjs` | The template as somebody gets it: a copy, `sbt run`, a browser |
 | `playerCheck` | B-R1 |
 | `reflectionCheck` | No reflection at run time in the published JARs |
@@ -374,11 +475,15 @@ text. `accept` refuses by name and type and proves nothing about the content.
 | ADR-R2 | Limited batches under way, and none without a browser | Keeping every unconfirmed batch, and sending the whole page above a limit |
 | ADR-R3 | An interruption is not shown for a second, and clicks in it count; afterwards they do not | Locking the page at once, which flickers in every tunnel; or keeping every click, which acts minutes later |
 | ADR-R4 | A page's name lives in the window's memory | `sessionStorage`, which a duplicated tab copies: two tabs would fight for one page |
-| ADR-R5 | The secret for tickets is the process's | A configured one: a page does not survive a restart yet, and a ticket without its page is worth nothing. R5 looks at it again |
+| ADR-R5 | The secret for tickets is the process's; the one for what the browser keeps is the application's | One configured secret for both. A ticket is made anew without a loss, so that a stolen secret opens nothing by itself |
 | ADR-R6 | The player asks for `alive` while its user does something | Messages that keep the session alive, for which the container has no operation; or a session as long as its page, which never ends on a screen nobody sits at |
 | ADR-R7 | A page is one request of CDI's | A request for each turn, which would lose a bean's state between two clicks and has no name for what a page keeps |
 | ADR-R8 | The address changes when the page is there | With the click: the line would name what a slow server has not shown |
 | ADR-R9 | Files go over HTTP to random addresses | Over the WebSocket, where they hold up the page; or to a servlet of the application's, which would not know the page |
+| ADR-R10 | The browser keeps a page's state, encrypted | The server, in a file or a database: it would have to be shared between servers, tidied up, and secured as the data of all users; and "parked" would cost memory again |
+| ADR-R11 | The state is what the user entered, against what the model was | The whole model, which would bring back what somebody else has changed; or the page's tree, which no release after this one could read |
+| ADR-R12 | The state goes out after each change | Only before an orderly end: a server that crashes sends nothing |
+| ADR-R13 | The page that is built again is shown when it can take the place | In place, which would show it empty first and lose the cursor |
 
 ## Appendix: revisions
 
@@ -386,3 +491,4 @@ text. `accept` refuses by name and type and proves nothing about the content.
 |---|---|---|
 | 0.1 | 2026-12-22 | The first: package R3 |
 | 0.2 | 2026-12-22 | Package R4: 4.1, 4.2 and 4.4, `documents`, `scopes`, the files' limits, any address, `PageRequest.http`; 6.5, within an application of the browser's; 6.6, addresses and the way back; 7.2, a session lives as long as its user works; 7.4, services; 7.5, files; ADR-R6 to ADR-R9 |
+| 0.3 | 2026-12-22 | Package R5: 5.4, what a page leaves behind; 5.5, a page nobody uses; 5.6, the end of the server; 6.7, a page that is built again; the words `state`, `hidden`, `visible` and `left`, the reason `parked`; the settings for it; ADR-R5 anew, ADR-R10 to ADR-R13 |
