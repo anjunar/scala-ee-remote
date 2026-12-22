@@ -13,7 +13,7 @@ import java.nio.file.{Files, Path}
 import scala.concurrent.duration.*
 import scala.concurrent.{Await, Future}
 
-/** The server of the tests, with four applications: `/shop`, a whole one with CDI, `/open`, for everybody, `/brief`, which waits for nobody long, and `/`, for who is
+/** The server of the tests, with five applications: `/shop`, a whole one with CDI, `/open`, for everybody, `/brief`, which waits for nobody long, `/resting`, whose users have to do something, and `/`, for who is
   * signed in. A `GET` of `/login?user=ada` signs in, `/logout` ends the session. `/client` is a page
   * that runs in the browser and shows one of the server's; `/shell` is one with a router, and a part of its addresses is
   * the server's. The program of both is the file `client`.
@@ -86,15 +86,18 @@ final class TestServer(
   info.addFilterUrlMapping("sign-in", "/*", DispatcherType.Request)
 
   val forAll: RemotePages =
-    Remote.install(info, open(RemoteSettings().setName("open").setPath("/open").setAnonymous(true).setTitle("Open")))(TestPages.of)
+    Remote.install(info, open(RemoteSettings().setName("open").setPath("/open").setAnonymous(true).setTitle("Open").setSecret(TestServer.Secret).setFormMapper(TestForms.mapper)))(TestPages.of)
 
-  Remote.install(info, RemoteSettings().setName("brief").setPath("/brief").setAnonymous(true).setGrace(1.second))(TestPages.of)
+  // Its states are of use for as long as it runs.
+  Remote.install(info, RemoteSettings().setName("brief").setPath("/brief").setAnonymous(true).setGrace(1.second).setHiddenFor(1.second).setFormMapper(TestForms.mapper))(TestPages.of)
+
+  Remote.install(info, RemoteSettings().setName("resting").setPath("/resting").setAnonymous(true).setSecret(TestServer.Secret).setIdleFor(2.seconds).setFormMapper(TestForms.mapper))(TestPages.of)
 
   val shop: RemotePages =
-    Remote.install(info, RemoteSettings().setName("shop").setPath(Shop.Home).setScopes(RemoteCdi(TestServer.container)))(Shop.of(TestServer.container))
+    Remote.install(info, RemoteSettings().setName("shop").setPath(Shop.Home).setSecret(TestServer.Secret).setScopes(RemoteCdi(TestServer.container)))(Shop.of(TestServer.container))
 
   val forUsers: RemotePages =
-    Remote.install(info, closed(RemoteSettings().setTitle("Closed").setUser(_.getSession(false).flatMap(_.getAttribute("user")).map(_.toString))))(TestPages.of)
+    Remote.install(info, closed(RemoteSettings().setTitle("Closed").setSecret(TestServer.Secret).setUser(_.getSession(false).flatMap(_.getAttribute("user")).map(_.toString))))(TestPages.of)
 
   private val manager: DeploymentManager = {
     val manager = Servlets.newContainer().addDeployment(info)
@@ -119,13 +122,17 @@ final class TestServer(
 }
 
 object TestServer {
+  final val Secret = "the secret of the tests, and of nobody else"
+
   private val container = SeContainerInitializer().initialize()
 
-  /** The server of the browser checks: its port, and the program of `/client`. */
+  /** The server of the browser checks: its port, and the program of `/client`. It stops when its input ends. */
   def main(args: Array[String]): Unit = {
     val server = new TestServer(args.headOption.fold(0)(_.toInt), client = args.lift(1).map(Path.of(_)))
     System.out.println(s"listening ${server.address}")
     System.out.flush()
-    Thread.currentThread.join()
+    while (System.in.read() >= 0) ()
+    server.stop()
+    System.exit(0)
   }
 }

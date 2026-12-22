@@ -1,5 +1,7 @@
 package com.anjunar.scalaee.remote.tests
 
+import com.anjunar.scalaee.remote.internal.RemoteLine
+
 import java.net.{URI, URLEncoder}
 import java.net.http.{HttpClient, HttpRequest, HttpResponse, WebSocket}
 import java.util.concurrent.{CompletableFuture, CompletionStage, LinkedBlockingQueue, TimeUnit}
@@ -48,9 +50,11 @@ final class Visitor(server: String) {
   /** Opens the page at `path`. */
   def open(path: String): Line = open(path, start(path))
 
-  def open(path: String, from: Visitor.Start): Line = {
+  def open(path: String, from: Visitor.Start): Line = open(path, from, Nil*)
+
+  def open(path: String, from: Visitor.Start, more: (String, String)*): Line = {
     val line = connect(from.socket)
-    line.hello(from.ticket, path)
+    line.hello(from.ticket, path, more*)
     line.page = line.expect("welcome").linesIterator.find(_.startsWith("page: ")).get.stripPrefix("page: ")
     line
   }
@@ -86,7 +90,7 @@ final class Visitor(server: String) {
     def say(message: String): Unit = { val _ = web.sendText(message, true).get(10, TimeUnit.SECONDS) }
 
     def hello(ticket: String, address: String, more: (String, String)*): Unit = {
-      val values = mutable.LinkedHashMap("version" -> "1.2", "ticket" -> ticket, "address" -> address, "language" -> "de", "zone" -> "Europe/Berlin", "window" -> "1200x800")
+      val values = mutable.LinkedHashMap("version" -> RemoteLine.Version, "ticket" -> ticket, "address" -> address, "language" -> "de", "zone" -> "Europe/Berlin", "window" -> "1200x800")
       more.foreach((name, value) => values(name) = value)
       say(values.map((name, value) => s"\n$name: $value").mkString("hello", "", ""))
     }
@@ -120,7 +124,7 @@ final class Visitor(server: String) {
 
     /** The element with this id, and the rule under which it listens. */
     private def element(id: String, event: String): (Int, Int) = {
-      val found = s"""\\[(\\d+),"[a-z]+",\\["id","$id".*?\\["$event"(?:,(\\d+))?""".r.findFirstMatchIn(all.mkString)
+      val found = s"""\\[(\\d+),"[a-z]+",\\[[^\\]]*"id","$id".*?\\["$event"(?:,(\\d+))?""".r.findFirstMatchIn(all.mkString)
         .getOrElse(throw new AssertionError(s"There is no '$id' in ${all.mkString}"))
       (found.group(1).toInt, Option(found.group(2)).fold(0)(_.toInt))
     }
@@ -132,6 +136,39 @@ final class Visitor(server: String) {
     }
 
     def click(id: String): Unit = say(message(id))
+
+    private var edits = 0
+
+    /** Types into the field with this id. */
+    def enter(id: String, value: String): Unit = {
+      val (node, rule) = element(id, "input")
+      number += 1
+      edits += 1
+      say(s"""[$number,$applied,[$node,$edits,"$value"],"input",[],$node,$rule]""")
+    }
+
+    /** The browser has gone to another address. */
+    def move(address: String): Unit = {
+      number += 1
+      say(s"""[$number,$applied,[],"$address"]""")
+    }
+
+    /** What the browser has to keep of the page. */
+    def state(seconds: Int = 5): String = expect("state", seconds).linesIterator.drop(1).next().stripPrefix("data: ")
+
+    /** The page tells nothing of this kind for a while. */
+    def isSilent(start: String, millis: Long): Boolean = {
+      val until = System.nanoTime + millis * 1000000
+      var found = false
+      while (!found && System.nanoTime < until) {
+        val message = received.poll(math.max(1, until - System.nanoTime), TimeUnit.NANOSECONDS)
+        if (message != null) {
+          if (message.startsWith("[")) all += message
+          found = message.startsWith(start)
+        }
+      }
+      !found
+    }
 
     /** The network breaks: nobody says goodbye. */
     def cut(): Unit = web.abort()

@@ -48,6 +48,8 @@ private[client] final class ScopePlace(scope: UrlScope, component: AbstractCompo
     })
   }
 
+  override def name: String = ""
+
   override def navigate(address: String, replaces: Boolean): Unit = {
     if (!replaces) positions.keep(current)
     positions.forget()

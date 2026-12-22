@@ -115,7 +115,11 @@ class RemoteSuite extends FunSuite {
     eventually(server.living == before - 1)
     val late = browser.connect("/_remote/open/socket")
     late.hello(browser.start("/open").ticket, "/open", "page" -> line.page, "applied" -> shown.toString)
-    assertEquals(late.reason(), "gone")
+    // Who comes later gets another page, in the place of the one that is gone.
+    assert(!late.expect("welcome").contains(line.page))
+    late.expectBatch("\"add\"")
+    late.say("bye")
+    eventually(server.forAll.size == 0)
   }
 
   test("a connection that breaks before its page is there leaves none behind") {
@@ -207,7 +211,10 @@ class RemoteSuite extends FunSuite {
     // With her own ticket, and with one she has found.
     val own = eve.connect("/_remote/app/socket")
     own.hello(eve.start("/").ticket, "/", "page" -> line.page, "applied" -> "1")
-    assertEquals(own.reason(), "gone")
+    // It is another page, and her own.
+    assert(!own.expect("welcome").contains(line.page))
+    own.expectBatch(" eve\"")
+    own.say("bye")
     val found = eve.connect("/_remote/app/socket")
     found.hello(ada.start("/").ticket, "/")
     assertEquals(found.reason(), "ticket")
@@ -215,7 +222,9 @@ class RemoteSuite extends FunSuite {
     val elsewhere = visitor("ada")
     val other     = elsewhere.connect("/_remote/app/socket")
     other.hello(elsewhere.start("/").ticket, "/", "page" -> line.page, "applied" -> "1")
-    assertEquals(other.reason(), "gone")
+    assert(!other.expect("welcome").contains(line.page))
+    other.expectBatch(" ada\"")
+    other.say("bye")
     line.click("add")
     line.expectBatch("\"1\"")
     line.say("bye")
@@ -284,7 +293,7 @@ class RemoteSuite extends FunSuite {
     assertEquals(greeted("language" -> "de\"><script>"), "protocol")
     assertEquals(greeted("zone" -> "Europe Berlin"), "protocol")
     for (window <- Seq("", "1", "1x", "-1x1", "1x1x1", "9999999999x1")) assertEquals(greeted("window" -> window), "protocol", window)
-    assertEquals(greeted("page" -> "unknown", "applied" -> "0"), "gone")
+    assertEquals(greeted("page" -> "unknown", "applied" -> "0", "window" -> ""), "protocol")
     assertEquals(server.forAll.size, size)
   }
 

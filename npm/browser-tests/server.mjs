@@ -5,11 +5,13 @@ import { fileURLToPath } from 'node:url';
 const target = name => fileURLToPath(new URL('../../target/' + name, import.meta.url));
 
 /** Starts the test server (remote-tests) at this port; resolves when it listens. */
-export function startServer(port) {
+export function startServer(port, options = []) {
   const java = spawn(process.env.JAVA_HOME ? `${process.env.JAVA_HOME}/bin/java` : 'java',
-    ['-Xmx256m', '-cp', readFileSync(target('test-server.classpath'), 'utf8'), 'com.anjunar.scalaee.remote.tests.TestServer',
+    ['-Xmx256m', ...options, '-cp', readFileSync(target('test-server.classpath'), 'utf8'), 'com.anjunar.scalaee.remote.tests.TestServer',
       String(port), target('player-tests/main.js')],
-    { stdio: ['ignore', 'pipe', 'inherit'] });
+    { stdio: ['pipe', 'pipe', 'inherit'] });
+  /** As a deployment stops it: the server says goodbye. `kill` is a power cut. */
+  java.stop = () => new Promise(resolve => { java.on('exit', resolve); java.stdin.end(); });
   return new Promise((resolve, reject) => {
     java.stdout.on('data', data => { if (String(data).includes('listening')) resolve(java); });
     java.on('exit', code => reject(new Error(`The test server ended with ${code}.`)));

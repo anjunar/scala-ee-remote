@@ -3,9 +3,14 @@ package com.anjunar.scalaee.remote.internal
 /** What the browser and the server say to each other about their connection (docs/ARCHITECTURE.md 5.2), between the
   * page's own messages, which are JSON arrays: a word, and after it a line `name: value` for each of its values.
   *
-  *   - `hello`, the browser's first: `version`, `ticket`, `address`, `language`, `zone`, `window`; one that comes back says
-  *     which `page` it shows and the last batch it has `applied`
-  *   - `welcome`, the answer: the `page`'s name, a secret of this browser window's
+  *   - `hello`, the browser's first: `version`, `ticket`, `address`, `language`, `zone`, `window`, and whether it is
+  *     `hidden`; one that comes back says which `page` it shows and the last batch it has `applied`, and has the `state`
+  *     that a page left here
+  *   - `welcome`, the answer: the `page`'s name, a secret of this browser window's. It is another one than the hello's if
+  *     the server has no such page any more and has built it again; `lost` says that the hello's `state` was of no use
+  *   - `state`: its `data` is what the browser has to keep of the page for the next one, or nothing if there is none
+  *   - `left`: of what the user had entered, something has no form on the page as it is now
+  *   - `hidden` and `visible`: what became of the page's tab
   *   - `ping` and `pong`: whether the connection still carries anything
   *   - `failed`: something the user did has not worked, and the page goes on
   *   - `bye`: the browser leaves the page for good
@@ -33,6 +38,10 @@ private[remote] object RemoteWord {
   final val Ping    = "ping"
   final val Pong    = "pong"
   final val Failed  = "failed"
+  final val State   = "state"
+  final val Left    = "left"
+  final val Hidden  = "hidden"
+  final val Visible = "visible"
   final val Bye     = "bye"
   final val Goodbye = "goodbye"
 
@@ -41,6 +50,9 @@ private[remote] object RemoteWord {
 
   /** The server stops; it may be back soon. */
   final val Stop = "stop"
+
+  /** The server keeps nothing of the page while nobody uses it. The browser comes back when the user does. */
+  final val Parked = "parked"
 
   /** The browser's end is of another version. */
   final val Version = "version"

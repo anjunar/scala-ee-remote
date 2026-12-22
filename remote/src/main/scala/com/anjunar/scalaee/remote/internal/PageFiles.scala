@@ -8,7 +8,7 @@ import java.net.URLDecoder
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{Files, Path}
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
 import scala.collection.mutable
 import scala.util.control.NonFatal
 
@@ -26,6 +26,10 @@ private[remote] final class PageFiles(page: PageFiles.Page, pages: RemotePages, 
   private var held     = 0L
   private var isClosed = false
   private val uploads  = new ConcurrentHashMap[String, FileUpload]
+  private val running  = new AtomicInteger
+
+  /** Whether a file is on its way, which would break off with the page. */
+  def isBusy: Boolean = running.get > 0 || synchronized(offers.nonEmpty)
 
   // --- to the user ------------------------------------------------------------------------------------------------------
 
@@ -143,6 +147,7 @@ private[remote] final class PageFiles(page: PageFiles.Page, pages: RemotePages, 
         if (!isEnding) upload.tell(UploadProgress(name, received, size))
       }
 
+    running.incrementAndGet()
     tell(0)
     val isWhole =
       try {
@@ -166,7 +171,7 @@ private[remote] final class PageFiles(page: PageFiles.Page, pages: RemotePages, 
         case error: IOException =>
           RemoteLog.debug(s"A file did not come through: $error")
           false
-      }
+      } finally { val _ = running.decrementAndGet() }
     isEnding = true
     val file = new UploadedFile(name, kind, size, path, released)
     val isKept = isWhole && synchronized {

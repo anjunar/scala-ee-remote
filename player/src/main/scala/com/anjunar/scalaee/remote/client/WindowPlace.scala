@@ -34,6 +34,8 @@ private[client] final class WindowPlace extends Place(WindowPlace.shownAddress) 
   // The user scrolls, and knows better.
   listeners.add(window, "wheel touchstart pointerdown keydown")(_ => positions.forget())
 
+  override def name: String = ""
+
   // --- the history ------------------------------------------------------------------------------------------------------
 
   /** Gives the entry shown a name, by which its place is found again. */

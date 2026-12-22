@@ -1,7 +1,7 @@
 package com.anjunar.scalaee.remote.client
 
 import com.anjunar.scalaee.remote.internal.{RemoteVersion, RemoteWord}
-import com.anjunar.scalaee.ui.remote.LivePageView
+import com.anjunar.scalaee.ui.remote.{Handover, LivePageView}
 import org.scalajs.dom
 
 import scala.scalajs.js
@@ -11,8 +11,11 @@ import scala.scalajs.js
   *
   * `start` is what a document of the server's brought along, as JSON, or the address that gives it.
   *
+  * A page that the server has no more, after a restart or because nobody has used it for long, is built again there with
+  * what the browser has kept of it. What was shown stays until the new page can take its place (6.7).
+  *
   * On `host` the attribute `data-remote-state` says how it stands: `connecting`, `connected`, `lost` while it tries to
-  * come back, `over` when it does not try any more.
+  * come back, `parked` when the server has let it go until the user is back, `over` when it does not try any more.
   */
 final class RemoteClient private (host: dom.Element, again: String, around: Place) {
   import RemoteClient.*
@@ -35,17 +38,34 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
   private var telling = 0
   private var asking  = 0
 
-  private val place  = host.appendChild(dom.document.createElement("div")).asInstanceOf[dom.Element]
+  private var place  = host.appendChild(dom.document.createElement("div")).asInstanceOf[dom.Element]
   private val notice = new Notice(host)
-  private val view   = new LivePageView(place, around)
+  private var view   = new LivePageView(place, around)
+
+  // What the page would lose: encrypted by the server, and only for it to read.
+  private val storage                    = "scala-ee-remote.state " + again + " " + around.name
+  private var left                       = stored(storage)
+  private var isLost                     = false // it was of no use
+  private var isParked                   = false
+  private var before: Shown | Null       = null  // what the user sees until the page that is built again is there
+  private var handover: Handover | Null  = null  // what of it has no place yet
+  private var handoverUntil              = 0.0
+  private var swapping                   = 0
+  private var openedAt                   = 0.0
 
   around.moved = address => if (isOver) around.leave() else view.moved(address)
 
   private val uploads   = new Uploads(() => notice.show(text("failed"), null, FailureShown))
   private val listeners = new Listeners
   listeners.add(host, "change")(event => if (!isOver) uploads.take(event.target.asInstanceOf[js.Dynamic]))
-  listeners.add(dom.window, "online offline")(_ => wake())
-  listeners.add(dom.document, "visibilitychange")(_ => if (!dom.document.hidden) wake())
+  listeners.add(dom.window, "online offline")(_ => if (!isParked) wake())
+  listeners.add(dom.document, "visibilitychange") { _ =>
+    if (isWelcome) say(if (dom.document.hidden) RemoteWord.Hidden else RemoteWord.Visible)
+    if (!dom.document.hidden) wake()
+  }
+  // Somebody is back who had not hidden the page.
+  listeners.add(dom.window, "focus pointermove wheel touchstart pointerdown keydown")(_ => if (isParked && !dom.document.hidden) wake())
+  listeners.add(dom.window, "wheel touchstart pointerdown keydown")(_ => if (handover != null) handover.nn.forgetScrolling())
   listeners.add(dom.window, "pagehide")(event => leave(event.asInstanceOf[js.Dynamic].persisted.asInstanceOf[Boolean]))
   listeners.add(dom.window, "pageshow")(event => if (event.asInstanceOf[js.Dynamic].persisted.asInstanceOf[Boolean]) wake())
   listeners.add(host, "pointerdown keydown input")(_ => use())
@@ -135,6 +155,8 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
     values ::= ("address", around.address)
     values ::= ("ticket", start.nn.ticket)
     values ::= ("version", Version)
+    if (dom.document.hidden) values ::= ("hidden", "yes")
+    if (left.nonEmpty) values ::= ("state", left)
     if (page.nonEmpty) {
       values ::= ("applied", view.applied.toString)
       values ::= ("page", page)
@@ -165,6 +187,8 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
   private def wake(): Unit = if (!isOver) {
     if (socket == null) {
       failures = 0
+      if (isParked) state("connecting")
+      isParked = false
       connect()
     } else if (isWelcome) probe()
   }
@@ -213,7 +237,11 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
     else {
       val word = RemoteWord.parse(message)
       word.word match {
-        case RemoteWord.Welcome => goOn(word("page"))
+        case RemoteWord.Welcome => goOn(word("page"), word("lost").nonEmpty)
+        case RemoteWord.State   =>
+          keep(word("data"))
+          view.keep()
+        case RemoteWord.Left    => notice.show(text("openEntries"), null, EntriesShown)
         case RemoteWord.Failed  => notice.show(text("failed"), null, FailureShown)
         case RemoteWord.Goodbye => part(word("reason"))
         case _                  => ()
@@ -221,20 +249,84 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
     }
   }
 
-  private def goOn(name: String): Unit = {
+  private def goOn(name: String, isLost: Boolean): Unit = {
+    if (name != page) {
+      if (page.nonEmpty) renew(isLost)
+      this.isLost = isLost
+      openedAt = js.Date.now()
+    }
     page = name
     failures = 0
     dom.window.clearTimeout(telling)
     telling = 0
     isWelcome = true
-    notice.hide()
-    state("connected")
+    if (before == null) stand()
     view.connect(say)
   }
 
+  /** The user can use the page. */
+  private def stand(): Unit = {
+    notice.hide()
+    state("connected")
+    if (isLost) notice.show(text("lostEntries"), null, EntriesShown)
+    isLost = false
+  }
+
+  /** What the browser has to have for the page that follows this one, also if the document is loaded again. */
+  private def keep(state: String): Unit = {
+    left = state
+    try if (state.isEmpty) dom.window.sessionStorage.removeItem(storage) else dom.window.sessionStorage.setItem(storage, state)
+    catch { case _: Throwable => () } // a browser may not allow it
+  }
+
+  // --- a page that is built again ---------------------------------------------------------------------------------------
+
+  /** The server has built the page again: it comes into another place, which is not shown yet. */
+  private def renew(isLost: Boolean): Unit = {
+    if (before == null) before = new Shown(place, view) else drop(new Shown(place, view))
+    handover = null
+    before.nn.view.suspend()
+    if (isLost) before.nn.view.keepNothing()
+    place = host.insertBefore(dom.document.createElement("div"), before.nn.place).asInstanceOf[dom.Element]
+    place.setAttribute("style", "display: none")
+    view = new LivePageView(place, around)
+  }
+
+  private def drop(shown: Shown): Unit = {
+    shown.view.close()
+    val _ = host.removeChild(shown.place)
+  }
+
+  /** The page has changed. */
+  private def settle(): Unit =
+    if (before != null) {
+      val next = before.nn.view.handOver()
+      if (next.fits(place)) swap(next)
+      else if (swapping == 0) swapping = later(SwapWithin)(if (before != null) swap(before.nn.view.handOver()))
+    } else if (handover != null) give()
+
+  private def swap(next: Handover): Unit = {
+    dom.window.clearTimeout(swapping)
+    swapping = 0
+    place.removeAttribute("style")
+    drop(before.nn)
+    before = null
+    handover = next
+    handoverUntil = js.Date.now() + GivenWithin
+    if (isWelcome) stand()
+    give()
+  }
+
+  private def give(): Unit = {
+    if (js.Date.now() > handoverUntil) handover.nn.forget()
+    if (handover.nn.give(place)) handover = null
+  }
+
   private def show(batch: String): Unit =
-    try view.receive(batch)
-    catch {
+    try {
+      view.receive(batch)
+      settle()
+    } catch {
       case error: Throwable =>
         dom.console.error("A batch of the page's could not be shown.", error.asInstanceOf[js.Any])
         end(RemoteWord.Broken)
@@ -245,8 +337,13 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
       start = null
       hangUp()
       tryLater()
-    case RemoteWord.Stop => drop()
-    case other           => end(other)
+    case RemoteWord.Stop   => drop()
+    case RemoteWord.Parked =>
+      hangUp()
+      view.suspend()
+      isParked = true
+      state("parked")
+    case other => end(other)
   }
 
   /** The end of the page here: what it shows stays, to be read and copied, and does nothing any more. */
@@ -254,6 +351,15 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
     isOver = true
     hangUp()
     dom.window.clearTimeout(telling)
+    dom.window.clearTimeout(swapping)
+    // A page that cannot be shown with what was kept has to be there without it the next time.
+    if (reason == RemoteWord.Broken && js.Date.now() - openedAt < BrokenWithin) keep("")
+    if (before != null) {
+      drop(new Shown(place, view))
+      place = before.nn.place
+      view = before.nn.view
+      before = null
+    }
     view.suspend()
     state("over")
     host.setAttribute("data-remote-reason", reason)
@@ -298,7 +404,9 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
     isOver = true
     dom.window.clearTimeout(telling)
     dom.window.clearTimeout(asking)
+    dom.window.clearTimeout(swapping)
     dom.window.clearInterval(ticking)
+    if (before != null) before.nn.view.close()
     listeners.close()
     uploads.close()
     around.close()
@@ -336,6 +444,15 @@ object RemoteClient {
     (if (location.protocol == "https:") "wss://" else "ws://") + location.host + path
   }
 
+  /** Where a page is shown, and by whom. */
+  private final class Shown(val place: dom.Element, val view: LivePageView)
+
+  private def stored(storage: String): String =
+    try {
+      val text = dom.window.sessionStorage.getItem(storage)
+      if (text == null) "" else text
+    } catch { case _: Throwable => "" }
+
   private trait Start extends js.Object {
     val socket: String
     val again: String
@@ -356,6 +473,13 @@ object RemoteClient {
   private final val TellAfter    = 1000
   private final val RetryAtMost  = 10000.0
   private final val FailureShown = 8000
+  private final val EntriesShown = 20000
+
+  /** How long the new display may take until everything has its place in it. */
+  private final val SwapWithin  = 700.0
+  private final val GivenWithin = 5000.0
+
+  private final val BrokenWithin = 10000.0
 
   /** The code of a WebSocket that the server closes because its HTTP session has ended. */
   private final val PolicyViolated = 1008

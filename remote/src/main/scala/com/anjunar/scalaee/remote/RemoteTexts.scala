@@ -18,6 +18,10 @@ final case class RemoteTexts(
     limit: String,
     /** The button that loads the page again. */
     reload: String,
+    /** When what the user had entered cannot be read any more. */
+    lostEntries: String,
+    /** When what the user had entered has no form on the page as it is now. */
+    openEntries: String,
     /** For a browser without scripts. */
     noScript: String
 )
@@ -32,6 +36,8 @@ object RemoteTexts {
     login = "You are no longer signed in.",
     limit = "Too many pages are open. Please close one and load this page again.",
     reload = "Load again",
+    lostEntries = "Not everything you had entered and not saved could be restored. Please check.",
+    openEntries = "What you had entered and not saved is still there. It comes back when you open its form again.",
     noScript = "This page needs JavaScript."
   )
 
@@ -43,6 +49,8 @@ object RemoteTexts {
     login = "Sie sind nicht mehr angemeldet.",
     limit = "Es sind zu viele Seiten offen. Bitte schließen Sie eine und laden Sie diese Seite neu.",
     reload = "Neu laden",
+    lostEntries = "Nicht alles, was Sie eingegeben und nicht gespeichert hatten, konnte wiederhergestellt werden. Bitte prüfen Sie es.",
+    openEntries = "Ihre nicht gespeicherten Eingaben sind noch da. Sie kommen zurück, wenn Sie das Formular wieder öffnen.",
     noScript = "Diese Seite braucht JavaScript."
   )
 

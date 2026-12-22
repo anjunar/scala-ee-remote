@@ -56,6 +56,8 @@ ThisBuild / scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked", "-Wu
 lazy val uiV        = "1.3.0-SNAPSHOT"
 lazy val webSocketV = "1.1.0"
 lazy val servletV   = "1.1.0"
+lazy val mapperV    = "1.1.0"
+lazy val ormV       = "1.1.0"
 lazy val munitV     = "1.2.0"
 
 lazy val notPublished  = Seq(publish / skip := true)
@@ -73,8 +75,8 @@ lazy val player = project
     Compile / unmanagedResourceDirectories += baseDirectory.value / "src" / "main" / "css"
   )
 
-/** The program in the server's JAR, a classic script. The Closure compiler makes it small, 19 KiB with gzip. Scala.js will
-  * drop it one day; without it the program has 36 KiB, which is within the budget as well (B-R1).
+/** The program in the server's JAR, a classic script. The Closure compiler makes it small, 25 KiB with gzip. Scala.js will
+  * drop it one day; without it the program had 36 KiB when it had 19 with it, which is within the budget as well (B-R1).
   */
 lazy val playerApp = project
   .in(file("player-app"))
@@ -112,8 +114,10 @@ lazy val remote = project
     sharedSources,
     reflectionScope := ReflectionScope.Annotated,
     libraryDependencies ++= Seq(
-      "com.anjunar" %% "scala-ee-ui-remote" % uiV,
-      "com.anjunar" %% "scala-ee-websocket" % webSocketV
+      "com.anjunar" %% "scala-ee-ui-remote"        % uiV,
+      "com.anjunar" %% "scala-ee-ui-forms"         % uiV,
+      "com.anjunar" %% "scala-ee-websocket"        % webSocketV,
+      "com.anjunar" %% "scala-ee-json-mapper-time" % mapperV
     ),
     Compile / resourceGenerators += Def.task {
       val _      = (playerApp / Compile / fullLinkJS).value
@@ -160,6 +164,8 @@ lazy val remoteTests = project
       "com.anjunar"   %% "scala-ee-ui-browser-router"   % uiV,
       "com.anjunar"   %% "scala-ee-ui-browser-viewport" % uiV,
       "com.anjunar"   %% "scala-ee-ui-rest"             % uiV,
+      // Forms over its entities (5.4), without a database.
+      "com.anjunar"   %% "scala-ee-orm-json-mapper"     % ormV   % Test,
       "org.scalameta" %% "munit"                        % munitV % Test
     ),
     testServerClasspath := Def.uncached {

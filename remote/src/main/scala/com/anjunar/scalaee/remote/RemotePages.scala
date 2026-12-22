@@ -4,7 +4,7 @@ import com.anjunar.scalaee.remote.internal.*
 import com.anjunar.scalaee.servlet.http.{HttpServletRequest, HttpSession}
 import com.anjunar.scalaee.ui.component.AbstractComponent
 
-import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.{ConcurrentHashMap, CountDownLatch, TimeUnit}
 import java.util.concurrent.atomic.AtomicBoolean
 import scala.jdk.CollectionConverters.*
 
@@ -15,6 +15,12 @@ final class RemotePages private[remote] (
     private[remote] val mostAtOnce: () => Long
 ) {
   private[remote] val tickets = new Tickets(settings.name)
+  private[remote] val forms   = new JsonForms(settings.formMapper)
+  private[remote] val states  = {
+    if (settings.secrets.isEmpty)
+      RemoteLog.warning(s"The application '${settings.name}' has no secret (RemoteSettings.setSecretFile): a restart loses what its users have entered and not saved.")
+    new PageStates(settings.name, if (settings.secrets.isEmpty) Seq(RemoteRandom.bytes(PageStates.SecretLength)) else settings.secrets, settings.stateLifetime)
+  }
   private val pages           = new ConcurrentHashMap[String, RemotePage]
   private val lines           = ConcurrentHashMap.newKeySet[RemoteLine]
   private val isWatched       = new AtomicBoolean
@@ -32,10 +38,16 @@ final class RemotePages private[remote] (
   /** Ends every page of a user's, wherever it is open. */
   def endUser(user: String): Unit = all.filter(_.owner.user.contains(user)).foreach(_.end(RemoteWord.Login))
 
-  /** Ends every page and takes no other. The browsers try to reach the server again. The deployment does it when it stops. */
+  /** Ends every page and takes no other. The browsers get what they need to go on where they are, and try to reach the
+    * server again. The deployment does it when it stops.
+    */
   def stop(): Unit = {
     isStopped = true
-    all.foreach(_.end(RemoteWord.Stop))
+    val open = all
+    val left = new CountDownLatch(open.size)
+    open.foreach(_.stop(() => left.countDown()))
+    // One that is busy has no time left.
+    if (!left.await(RemotePages.StopWithin, TimeUnit.MILLISECONDS)) all.foreach(_.end(RemoteWord.Stop))
     lines.asScala.foreach(_.goodbye(RemoteWord.Stop))
   }
 
@@ -66,7 +78,7 @@ final class RemotePages private[remote] (
       "latency" -> settings.latency.toMillis.toInt,
       "texts"   -> Map(
         "lost" -> texts.lost, "failed" -> texts.failed, "gone" -> texts.gone, "broken" -> texts.broken, "login" -> texts.login,
-        "limit" -> texts.limit, "reload" -> texts.reload
+        "limit" -> texts.limit, "reload" -> texts.reload, "lostEntries" -> texts.lostEntries, "openEntries" -> texts.openEntries
       )
     )
   }
@@ -79,18 +91,18 @@ final class RemotePages private[remote] (
   // --- pages ------------------------------------------------------------------------------------------------------------
 
   /** Opens a page, or says why it cannot. */
-  private[remote] def open(owner: Owner, request: PageRequest, scope: PageRequest => RemoteScope, line: RemoteLine): Either[String, RemotePage] = synchronized {
+  private[remote] def open(owner: Owner, request: PageRequest, scope: PageRequest => RemoteScope, before: RemotePage.Before, line: RemoteLine): Either[String, RemotePage] = synchronized {
     if (isStopped) Left(RemoteWord.Stop)
     else if (size >= settings.maxPages) {
       RemoteLog.warning(s"The application '${settings.name}' has ${settings.maxPages} pages open and takes no other.")
       Left(RemoteWord.Limit)
-    } else if ((owner.session.nonEmpty || owner.user.nonEmpty) && all.count(_.owner == owner) >= settings.maxPagesPerSession) Left(RemoteWord.Limit)
+    } else if ((owner.session.nonEmpty || owner.user.nonEmpty) && !makeRoom(owner)) Left(RemoteWord.Limit)
     else if (!request.session.forall(RemoteFilter.isAlive)) Left(RemoteWord.Login)
     else
       try {
         val within = scope(request)
         val page   =
-          try new RemotePage(RemoteRandom.name(), owner, request, within, this)
+          try new RemotePage(RemoteRandom.name(), owner, request, within, this, before)
           catch { case error: Throwable => within.close(); throw error }
         pages.put(page.name, page)
         page.open(line)
@@ -102,8 +114,18 @@ final class RemotePages private[remote] (
       }
   }
 
+  /** Whether this owner can have one more: of too many, the one goes that nobody has looked at for the longest time. */
+  private def makeRoom(owner: Owner): Boolean = {
+    val theirs = all.filter(page => page.owner == owner && !page.isGoing)
+    theirs.size < settings.maxPagesPerSession || {
+      val unseen = theirs.filter(page => page.unseenSince != 0 && page.canPark)
+      unseen.minByOption(_.unseenSince).foreach(_.park())
+      unseen.nonEmpty
+    }
+  }
+
   /** The page of this name, if it is this owner's. */
-  private[remote] def find(name: String, owner: Owner): Option[RemotePage] = Option(pages.get(name)).filter(_.owner == owner)
+  private[remote] def find(name: String, owner: Owner): Option[RemotePage] = Option(pages.get(name)).filter(page => page.owner == owner && !page.isGoing)
 
   private[remote] def remove(page: RemotePage): Unit = { val _ = pages.remove(page.name) }
 
@@ -138,4 +160,7 @@ private object RemotePages {
 
   /** How often the player says at the most that its user is there, in milliseconds. */
   final val AliveAtMost = 5L * 60 * 1000
+
+  /** How long a server that stops waits for its pages, in milliseconds. */
+  final val StopWithin = 2000L
 }

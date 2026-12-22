@@ -44,6 +44,7 @@ object TestPages {
     kind match {
       case "routes" => TestRoutes.main(path.take(path.indexOf("/routes") + "/routes".length), page.address)
       case "files"  => TestFiles.main
+      case "client" => TestForms.main(page)
       case "broken" => throw new IllegalStateException("expected: a page that cannot be built")
       case "large"  => new Tag("main")({ (1 to 200).foreach(number => tag("p") { text(s"$number") {} }) })
       case _        => new Tag("main")(everything(page))

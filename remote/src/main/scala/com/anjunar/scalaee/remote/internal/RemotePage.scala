@@ -1,13 +1,16 @@
 package com.anjunar.scalaee.remote.internal
 
 import com.anjunar.scalaee.property.Subscription
-import com.anjunar.scalaee.remote.{PageRequest, RemoteFiles, RemotePages, RemoteScope}
+import com.anjunar.scalaee.remote.{PageRequest, Remote, RemoteFiles, RemotePages, RemoteScope}
 import com.anjunar.scalaee.servlet.http.{HttpServletRequest, HttpServletResponse}
 import com.anjunar.scalaee.ui.component.UiErrorHandler
+import com.anjunar.scalaee.ui.forms.FormMemory
+import com.anjunar.scalaee.ui.memory.PageMemory
 import com.anjunar.scalaee.ui.remote.{LivePage, RemoteProtocolException}
 
 import java.util.concurrent.Semaphore
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
+import scala.concurrent.duration.*
 
 /** One page that is open in one browser window (docs/ARCHITECTURE.md 5.3). It lives on for a while without a connection,
   * and belongs to its owner alone.
@@ -16,7 +19,14 @@ import java.util.concurrent.atomic.AtomicBoolean
   * thread only hands over what it has read, so that it hears the rest while a handler takes long. What waits is limited,
   * and beyond that the connection is not read.
   */
-private[remote] final class RemotePage(val name: String, val owner: Owner, request: PageRequest, scope: RemoteScope, pages: RemotePages) {
+private[remote] final class RemotePage(
+    val name: String,
+    val owner: Owner,
+    request: PageRequest,
+    scope: RemoteScope,
+    pages: RemotePages,
+    before: RemotePage.Before
+) {
   import RemotePage.*
 
   private val settings                        = pages.settings
@@ -29,6 +39,10 @@ private[remote] final class RemotePage(val name: String, val owner: Owner, reque
   @volatile private var busyThread: Thread | Null = null
   private var isReported                      = false // the watcher's
   private var toldFailure                     = 0L
+  @volatile private var hiddenSince           = if (before.isHidden) System.nanoTime() else 0L
+  @volatile private var usedAt                = System.nanoTime()
+  private val keptOpen                        = new AtomicInteger
+  private val isParking                       = new AtomicBoolean
 
   private val errors: UiErrorHandler = (error, where) => {
     if (settings.errors.isEmpty) RemoteLog.error(s"$this: $where failed.", error) else settings.errors.get.handle(error, where)
@@ -46,7 +60,11 @@ private[remote] final class RemotePage(val name: String, val owner: Owner, reque
     s"${request.http.contextPath}${RemoteFilter.Prefix}/${settings.name}"
   )
 
-  private val live: LivePage = new LivePage(settings.i18n(request), errors, request.address, scope.environment)
+  private val live: LivePage = new LivePage(settings.i18n(request), errors, request.address, scope.environment, () => keeper.settled())
+
+  private val memory = new PageMemory(before.entries, before.isTold)
+  private val keeper =
+    new PageKeeper(this, settings, pages.states.sealer(owner.user), memory, before.isKept, () => live.currentAddress, live.environment.dispatcher)
 
   def isConnected: Boolean = line != null
 
@@ -63,7 +81,36 @@ private[remote] final class RemotePage(val name: String, val owner: Owner, reque
       val content = pages.content(request)
       scope.provide(content)
       RemoteFiles.FilesContext.provide(files)(using content)
+      Remote.PageContext.provide(this)(using content)
+      PageMemory.context.provide(memory)(using content)
+      FormMemory.context.provide(pages.forms)(using content)
       content
+    }
+    if (memory.unclaimed.nonEmpty) { val _ = live.environment.dispatcher.schedule(AskedWithin)(guarded(tellUnclaimed())) }
+  }
+
+  /** What the user entered is there, and the page does not show where: a window that is not open any more, for one. */
+  private def tellUnclaimed(): Unit = if (memory.unclaimed.exists(_.startsWith("form "))) tell(RemoteWord(RemoteWord.Left))
+
+  /** Says something to the browser that it does not need to hear if it is away. */
+  def tell(word: RemoteWord): Unit = {
+    val to = line
+    if (to != null) to.send(word.text)
+  }
+
+  /** The page goes on although nobody uses it, until the subscription is closed. */
+  def keepOpen(): Subscription = {
+    keptOpen.incrementAndGet()
+    Subscription.onClose { val _ = keptOpen.decrementAndGet() }
+  }
+
+  /** The browser has hidden the page, behind another tab for one, or shows it again. */
+  def hide(isHidden: Boolean): Unit = {
+    val now = System.nanoTime()
+    if (isHidden) hiddenSince = now
+    else {
+      hiddenSince = 0
+      usedAt = now
     }
   }
 
@@ -72,10 +119,15 @@ private[remote] final class RemotePage(val name: String, val owner: Owner, reque
   def take(file: String, request: HttpServletRequest, response: HttpServletResponse): Unit = files.take(file, request, response)
 
   /** The browser is back, over this connection, and has shown the batches up to `applied`. */
-  def goOn(line: RemoteLine, applied: Int): Unit = run(attach(line, applied))
+  def goOn(line: RemoteLine, applied: Int, isHidden: Boolean): Unit = {
+    hide(isHidden)
+    run(attach(line, applied))
+  }
 
   private def attach(next: RemoteLine, applied: Int): Unit = {
-    next.send(RemoteWord(RemoteWord.Welcome, "page" -> name).text)
+    val welcome = RemoteWord(RemoteWord.Welcome, "page" -> name)
+    next.send((if (before.isLost && applied == 0) RemoteWord(RemoteWord.Welcome, "page" -> name, "lost" -> "yes") else welcome).text)
+    keeper.again()
     try {
       connection = live.connect(applied)(batch => send(next, batch))
       val before = synchronized {
@@ -105,6 +157,8 @@ private[remote] final class RemotePage(val name: String, val owner: Owner, reque
 
   /** What the browser said. Waits while there is too much of it. */
   def take(message: String, from: RemoteLine): Unit = {
+    // One that only says what the browser has shown is not the user's.
+    if (message.indexOf(',') > 0) usedAt = System.nanoTime()
     val weight = math.min(message.length + 256, MaxWaiting)
     room.acquire(weight)
     live.environment.dispatcher.execute { () =>
@@ -135,6 +189,31 @@ private[remote] final class RemotePage(val name: String, val owner: Owner, reque
       }
     }
 
+  // --- without the user -------------------------------------------------------------------------------------------------
+
+  /** Since when nobody looks at the page, or 0. */
+  def unseenSince: Long = if (hiddenSince != 0) hiddenSince else awaySince
+
+  /** Whether the page can end now and be built again when the user is back. */
+  def canPark: Boolean = !isParking.get && !isEnded.get && busySince == 0 && keptOpen.get == 0 && !files.isBusy
+
+  def isGoing: Boolean = isParking.get || isEnded.get
+
+  /** Ends the page until the user is back: its browser gets the page's state first. */
+  def park(): Unit = if (isParking.compareAndSet(false, true)) run {
+    keeper.take()
+    end(RemoteWord.Parked)
+  }
+
+  /** The same before the server stops; `done` is called when the browser has what it needs. */
+  def stop(done: () => Unit): Unit = {
+    isParking.set(true)
+    live.environment.dispatcher.execute { () =>
+      try guarded { keeper.take(); end(RemoteWord.Stop) }
+      finally done()
+    }
+  }
+
   /** The watcher comes by. */
   def look(now: Long): Unit = {
     val away = awaySince
@@ -142,6 +221,8 @@ private[remote] final class RemotePage(val name: String, val owner: Owner, reque
     if (away != 0 && now - away > settings.grace.toNanos) end(RemoteWord.Gone)
     if (!isSignedIn) end(RemoteWord.Login)
     files.look(now)
+    val hidden = hiddenSince
+    if ((hidden != 0 && now - hidden > settings.hiddenFor.toNanos || now - usedAt > settings.idleFor.toNanos) && away == 0 && canPark) park()
     if (busy == 0 || now - busy < settings.busyWarning.toNanos) isReported = false
     else if (!isReported) {
       isReported = true
@@ -177,7 +258,17 @@ private[remote] final class RemotePage(val name: String, val owner: Owner, reque
   }
 }
 
-private object RemotePage {
+private[remote] object RemotePage {
+
+  /** What a page begins with, of the one before it.
+    *
+    * @param entries  what that one had to keep
+    * @param isKept   whether the browser has something of it
+    * @param isLost   whether that is of no use any more
+    * @param isTold   whether the user is told what is back: not where the browser has shown the page before all the time
+    * @param isHidden whether the browser shows the page behind something else
+    */
+  final case class Before(entries: Seq[(String, String)], isKept: Boolean, isLost: Boolean, isTold: Boolean, isHidden: Boolean)
 
   /** The characters that may wait for the page's thread. */
   final val MaxWaiting = 1024 * 1024
@@ -186,4 +277,7 @@ private object RemotePage {
   final val FailureInterval = 1000000000L
 
   final val StackDepth = 24
+
+  /** How long a page may take to show the forms that it has entries for. */
+  final val AskedWithin = 3.seconds
 }

@@ -13,6 +13,9 @@ import scala.scalajs.js
 private[client] class Place(start: String) extends PageFrame {
   protected var current: String = start
 
+  /** What tells this place from the others of the application in a document. */
+  def name: String = start
+
   /** Hears when the browser has gone to another address by itself. */
   var moved: String => Unit = _ => ()
 

@@ -73,7 +73,9 @@ private[remote] final class RemoteLine(session: Session, caller: RemoteHandshake
       word.word match {
         case RemoteWord.Ping => send(RemoteWord.Pong)
         case RemoteWord.Hello if page == null => greet(word)
-        case RemoteWord.Bye if page != null   => leave()
+        case RemoteWord.Hidden if page != null  => page.nn.hide(true)
+        case RemoteWord.Visible if page != null => page.nn.hide(false)
+        case RemoteWord.Bye if page != null     => leave()
         case _                                => refuse("a word that does not belong here")
       }
     }
@@ -128,23 +130,37 @@ private[remote] final class RemoteLine(session: Session, caller: RemoteHandshake
   private def greet(hello: RemoteWord): Unit =
     if (hello("version") != RemoteLine.Version) goodbye(RemoteWord.Version)
     else if (!pages.tickets.isValid(hello("ticket"), caller.owner)) goodbye(RemoteWord.Ticket)
-    else if (hello("page").nonEmpty) {
-      val found   = pages.find(hello("page"), caller.owner)
-      val applied = hello("applied").toIntOption.getOrElse(-1)
-      if (found.isEmpty) goodbye(RemoteWord.Gone)
-      else if (applied < 0) refuse("a hello that does not say what was shown")
-      else {
-        page = found.get
-        found.get.goOn(this, applied)
-      }
-    } else {
-      val request = read(hello)
-      if (request.isEmpty) refuse("a hello that says what cannot be")
-      else pages.open(caller.owner, request.get, caller.scope, this) match {
-        case Right(opened) => page = opened
-        case Left(reason)  => goodbye(reason)
+    else {
+      val found    = if (hello("page").isEmpty) None else pages.find(hello("page"), caller.owner)
+      val isHidden = hello("hidden").nonEmpty
+      if (found.nonEmpty) {
+        val applied = hello("applied").toIntOption.getOrElse(-1)
+        if (applied < 0) refuse("a hello that does not say what was shown")
+        else {
+          page = found.get
+          found.get.goOn(this, applied, isHidden)
+        }
+      } else {
+        // Also for one that shows a page which has ended: it is built again, and the browser puts it in the other's place.
+        val request = read(hello)
+        if (request.isEmpty) refuse("a hello that says what cannot be")
+        else pages.open(caller.owner, request.get, caller.scope, before(hello, request.get.address, isHidden), this) match {
+          case Right(opened) => page = opened
+          case Left(reason)  => goodbye(reason)
+        }
       }
     }
+
+  private def before(hello: RemoteWord, address: String, isHidden: Boolean): RemotePage.Before = {
+    val state = hello("state")
+    val read  = if (state.isEmpty) PageStates.Reading.Foreign else pages.states.read(state, caller.owner.user)
+    val (entries, isLost) = read match {
+      case PageStates.Reading.Found(state) if state.address == PageRequest.path(address) => (state.entries, false)
+      case PageStates.Reading.Lost                                                       => (Nil, true)
+      case _                                                                             => (Nil, false)
+    }
+    RemotePage.Before(entries, isKept = state.nonEmpty, isLost, isTold = hello("page").isEmpty, isHidden)
+  }
 
   private def read(hello: RemoteWord): Option[PageRequest] = {
     val home    = caller.arrival.contextPath + (if (settings.path == "/") "" else settings.path)

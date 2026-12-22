@@ -196,20 +196,21 @@ test('a handler that fails says so for a while, and the page goes on', async ({ 
   await count(page, 1);
 });
 
-test('whoever comes back too late finds the page gone, can still read it, and loads it again', async ({ page, net }) => {
+test('whoever comes back too late finds a new page in the place of the old one, with what was typed', async ({ page, net }) => {
   await open(page, net, '/brief');
+  await page.locator('#add').click();
+  await count(page, 1);
   await page.locator('#name').fill('Ada');
   await expect(page.locator('#greeting')).toHaveText('Hello Ada');
   net.cut();
   await page.waitForTimeout(2600); // the grace period, and the second in which the server looks
   net.mend();
-  await isState(page, 'over', { timeout: 12000 });
-  await expect(host(page)).toHaveAttribute('data-remote-reason', 'gone');
-  await expect(notice(page)).toContainText('This page has expired. Please load it again.');
+  await isState(page, 'connected', { timeout: 12000 });
   await expect(page.locator('#name')).toHaveValue('Ada');
-  await notice(page).getByRole('button', { name: 'Load again' }).click();
-  await isState(page, 'connected');
-  await expect(page.locator('#greeting')).toHaveText('Hello');
+  await expect(page.locator('#name')).toBeFocused();
+  await expect(page.locator('#greeting')).toHaveText('Hello Ada');
+  // What only the page knew is gone with it: `remembered` is for that.
+  await count(page, 0);
 });
 
 test('a page ends with its login, and tells who comes back without one', async ({ page, net }) => {
@@ -230,7 +231,7 @@ test('a page ends with its login, and tells who comes back without one', async (
   await expect(host(other)).toHaveAttribute('data-remote-reason', 'login');
 });
 
-test('a server that starts again finds its browsers, which load the page again', async ({ page, net }, info) => {
+test('a server that starts again finds its browsers', async ({ page, net }, info) => {
   const port = 4300 + info.workerIndex % 100;
   net.port = port;
   let java = await startServer(port);
@@ -240,9 +241,10 @@ test('a server that starts again finds its browsers, which load the page again',
     await isState(page, 'lost');
     await expect(notice(page)).toHaveText(LOST);
     java = await startServer(port);
-    await isState(page, 'over', { timeout: 12000 });
-    await notice(page).getByRole('button').click();
-    await isState(page, 'connected');
+    await isState(page, 'connected', { timeout: 12000 });
+    await expect(notice(page)).toBeHidden();
+    await page.locator('#add').click();
+    await count(page, 1);
   } finally { java.kill(); }
 });
 

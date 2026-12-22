@@ -2,6 +2,9 @@ package com.anjunar.scalaee.remote.tests
 
 import com.anjunar.scalaee.http.HttpServer
 import com.anjunar.scalaee.reflection.Reflection
+import com.anjunar.scalaee.json.mapper.spi.{AccessControl, ConstraintFacts, ObjectValidator}
+import com.anjunar.scalaee.json.mapper.{JsonMapper, Problem, ValidationScope}
+import com.anjunar.scalaee.reflection.ClassDescriptor
 import com.anjunar.scalaee.remote.{Remote, RemoteSettings}
 import com.anjunar.scalaee.servlet.container.{DeploymentInfo, Servlets}
 import com.anjunar.scalaee.servlet.http.{HttpServlet, HttpServletRequest, HttpServletResponse}
@@ -16,6 +19,13 @@ import scala.concurrent.duration.*
 class EchoSocket {
   @OnMessage
   def received(text: String, session: Session): Unit = { val _ = session.sendText(s"echo $text") }
+}
+
+/** For a mapper that is none for forms. */
+private object Strict extends ObjectValidator {
+  def validateChanges(obj: AnyRef, changes: Map[String, Any], scope: ValidationScope, groups: Seq[Class[?]]): Seq[Problem] = Nil
+  def validate(obj: AnyRef, groups: Seq[Class[?]]): Seq[Problem]                                                            = Nil
+  def constraints(owner: ClassDescriptor[?], member: String): ConstraintFacts                                             = ConstraintFacts.none
 }
 
 /** How an application gets into a deployment, and out of it. */
@@ -80,7 +90,8 @@ class DeploymentSuite extends FunSuite {
   }
 
   test("settings that cannot be are refused") {
-    for (settings <- Seq(open.setName("a/b"), open.setName(""), open.setPath("shop"), open.setPath("/shop/"), open.setTexts(Map.empty), open.setMaxPages(0), open.setGrace(0.seconds)))
+    for (settings <- Seq(open.setName("a/b"), open.setName(""), open.setPath("shop"), open.setPath("/shop/"), open.setTexts(Map.empty), open.setMaxPages(0), open.setGrace(0.seconds), open.setSecret("short"),
+      open.setHiddenFor(0.seconds), open.setMaxStateSize(500 * 1024), open.setFormMapper(JsonMapper.builder.access(AccessControl.permitAll).validator(Strict).build())))
       intercept[IllegalArgumentException](Remote.install(Servlets.deployment, settings)(TestPages.of))
   }
 

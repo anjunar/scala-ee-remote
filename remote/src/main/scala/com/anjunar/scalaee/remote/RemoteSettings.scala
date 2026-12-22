@@ -1,10 +1,15 @@
 package com.anjunar.scalaee.remote
 
+import com.anjunar.scalaee.json.mapper.JsonMapper
+import com.anjunar.scalaee.json.mapper.spi.AccessControl
+import com.anjunar.scalaee.json.mapper.time.javaTime
+import com.anjunar.scalaee.remote.internal.PageStates
 import com.anjunar.scalaee.servlet.http.HttpServletRequest
 import com.anjunar.scalaee.ui.component.UiErrorHandler
 import com.anjunar.scalaee.ui.i18n.I18nRuntime
 import com.anjunar.scalaee.websocket.container.WebSocketDeploymentInfo
 
+import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.Path
 import scala.concurrent.duration.*
 
@@ -44,7 +49,34 @@ final class RemoteSettings {
   /** How long a page waits for its browser to come back. */
   var grace: FiniteDuration = 60.seconds
 
-  /** The pages one browser may have open. */
+  /** How long a page goes on that its browser has hidden, in a tab behind another for one. After that the server keeps
+    * nothing of it, and the page is built again when the user is back: at the same address, with what was entered.
+    */
+  var hiddenFor: FiniteDuration = 5.minutes
+
+  /** The same for a page whose user does nothing. `Remote.keepOpen` is for one that has to go on. */
+  var idleFor: FiniteDuration = 30.minutes
+
+  /** What the browser keeps of a page is encrypted with this secret, so that the page can be built again after a restart of
+    * the server; the others are the ones before it. Without one the server makes up its own with each start, and what was
+    * entered then is lost with it.
+    */
+  var secrets: Seq[Array[Byte]] = Seq.empty
+
+  /** How long the browser can come back with it. */
+  var stateLifetime: FiniteDuration = 1.day
+
+  /** The most characters that a page's state may have, as it goes over the wire. */
+  var maxStateSize: Int = 256 * 1024
+
+  /** Writes what the user has entered in a form over a model and not saved. It has to know the model's identities, and must
+    * not validate: what is entered is not complete yet. One for the entities of Scala EE ORM is
+    * `OrmJson.configureClient(JsonMapper.builder.access(AccessControl.permitAll).javaTime())` with a resolver that takes a
+    * reference as it is (README, "A page that comes back").
+    */
+  var formMapper: JsonMapper = JsonMapper.builder.access(AccessControl.permitAll).javaTime().build()
+
+  /** The pages one browser may have open. When it opens another one, a hidden one ends that can be built again. */
   var maxPagesPerSession: Int = 20
 
   /** The pages this application may have open. */
@@ -103,6 +135,18 @@ final class RemoteSettings {
   def setUser(user: HttpServletRequest => Option[String]): RemoteSettings  = { this.user = user; this }
   def setAnonymous(anonymous: Boolean): RemoteSettings                     = { this.anonymous = anonymous; this }
   def setGrace(grace: FiniteDuration): RemoteSettings                      = { this.grace = grace; this }
+  def setHiddenFor(hiddenFor: FiniteDuration): RemoteSettings              = { this.hiddenFor = hiddenFor; this }
+  def setIdleFor(idleFor: FiniteDuration): RemoteSettings                  = { this.idleFor = idleFor; this }
+  def setStateLifetime(lifetime: FiniteDuration): RemoteSettings           = { stateLifetime = lifetime; this }
+  def setMaxStateSize(characters: Int): RemoteSettings                     = { maxStateSize = characters; this }
+  def setFormMapper(mapper: JsonMapper): RemoteSettings                    = { formMapper = mapper; this }
+
+  /** The secret, and those before it: 32 characters at least, the same ones for all servers of the application. */
+  def setSecret(secret: String, before: String*): RemoteSettings = { secrets = (secret +: before).map(_.getBytes(UTF_8)); this }
+
+  /** The secret is in this file. The first start makes it. */
+  def setSecretFile(file: Path): RemoteSettings = { secrets = Seq(PageStates.secretIn(file)); this }
+
   def setMaxPagesPerSession(pages: Int): RemoteSettings                    = { maxPagesPerSession = pages; this }
   def setMaxPages(pages: Int): RemoteSettings                              = { maxPages = pages; this }
   def setMaxNodes(nodes: Int): RemoteSettings                              = { maxNodes = nodes; this }
@@ -125,6 +169,11 @@ final class RemoteSettings {
     require(grace > Duration.Zero && busyWarning > Duration.Zero && latency >= Duration.Zero, "A time cannot be negative.")
     require(maxPages > 0 && maxPagesPerSession > 0 && maxNodes > 0 && maxMessagesPerSecond > 0, "A limit is 1 at least.")
     require(maxFileSize > 0 && maxFilesSize > 0, "A limit is 1 at least.")
+    require(hiddenFor > Duration.Zero && idleFor > Duration.Zero && stateLifetime > Duration.Zero, "A time cannot be negative.")
+    // The browser sends it with its first message, and the endpoint takes 512 KiB.
+    require(maxStateSize > 0 && maxStateSize <= 400 * 1024, "The state of a page has 400 KiB at most.")
+    require(secrets.forall(_.length >= PageStates.SecretLength), s"A secret has ${PageStates.SecretLength} characters at least.")
+    require(formMapper.validator.isEmpty, "The mapper of the forms must not validate: what is entered in a form is not complete yet.")
   }
 }
 
