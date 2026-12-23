@@ -14,8 +14,10 @@ async function open(page) {
 test('a file that the page makes is saved, and the page stays', async ({ page, browserName }) => {
   await open(page);
   let [download] = await Promise.all([page.waitForEvent('download'), page.locator('#report').click()]);
-  // Playwright's WebKit is not Safari here: it knows only the header's name in plain characters.
-  expect(download.suggestedFilename()).toBe(browserName === 'webkit' ? 'Bericht M_rz 2026 (1).csv' : 'Bericht März 2026 (1).csv');
+  // Playwright's WebKit is not Safari: on Windows it knows only the header's name in plain characters, on Linux it has
+  // the real one, without spaces.
+  expect(browserName === 'webkit' ? ['Bericht M_rz 2026 (1).csv', 'Bericht_März_2026_(1).csv'] : ['Bericht März 2026 (1).csv'])
+    .toContain(download.suggestedFilename());
   expect((await readFile(await download.path())).toString()).toBe('Zeile;1\n');
   [download] = await Promise.all([page.waitForEvent('download'), page.locator('#long').click()]);
   expect((await readFile(await download.path())).length).toBe(2200000);

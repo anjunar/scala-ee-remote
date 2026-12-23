@@ -313,6 +313,8 @@ test('a server without a secret has nothing of it, and says so', async ({ page, 
     await page.locator('#name').fill('Mine');
     await page.locator('#add').click();
     await names(page).nth(2).fill('Edsger');
+    // What the browser keeps comes a moment after the typing; without any, nobody knows that something is missing.
+    await expect.poll(async () => (await states(page)).length).toBeGreaterThan(0);
     await page.waitForTimeout(700);
     java.kill();
     await isState(page, 'lost');

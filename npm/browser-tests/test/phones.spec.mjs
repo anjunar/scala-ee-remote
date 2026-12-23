@@ -111,6 +111,7 @@ test('a finger scrolls a table, makes a column wider and takes one to another pl
   await open(page, net, 'tables');
   const hand = await finger(page);
   const viewport = page.locator('.ui-table-viewport').first();
+  await expect(viewport.locator('[role=row]').first()).toBeVisible(); // connected is before the page is seen
   const at = await box(viewport);
   const middle = { x: at.left + 200, y: at.top + at.height - 30 };
   for (let turn = 0; turn < 4; turn++) await hand.drag(middle, 0, -Math.min(300, at.height - 60));
