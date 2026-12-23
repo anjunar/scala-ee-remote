@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.10.0 (not released)
+## 0.10.0 (2026-12-23)
 
 * **The earlier Remote is back as the base**: the code of `scala-ee-ui-remote` from Scala EE UI's repository as it was at
   `84badb7`, with its tests and its architecture. The first answer of a page is HTML with everything on it, and the
@@ -40,8 +40,7 @@
 * `sample`, an application with a sign-in on a server of its own: `sbt sample/run`.
 * It replaces everything that 0.9.0 has, whose interface is another one. Not there yet: `scala-ee-remote-ember`,
   `remoteView`, the plug-in with `remoteCheck`, the template, some limits and native images; the README has the list.
-* It is not published. It builds with Scala EE UI as it will be in 1.3, at the commit that `build.sbt` names, not with 1.2.0, and
-  must not be on one class path with `scala-ee-ui-remote`.
+* It needs Scala EE UI 1.3, and must not be on one class path with `scala-ee-ui-remote`.
 
 ## 0.9.0 (2026-12-23)
 
