@@ -1,7 +1,7 @@
 import { defineConfig } from '@playwright/test';
 
-// Before: sbt "remoteTests/testServerClasspath; playerTests/fastLinkJS". On Windows the installed Firefox speaks BiDi when
-// Playwright's own build does not start: EMBER_FIREFOX_CHANNEL=moz-firefox selects it, as in Scala EE UI.
+// 1.1.7's configuration. On Windows the installed Firefox speaks BiDi when Playwright's own build is not installed:
+// EMBER_FIREFOX_CHANNEL=moz-firefox selects it, as in 1.x and S1.
 const firefoxChannel = process.env.EMBER_FIREFOX_CHANNEL;
 
 export default defineConfig({
@@ -9,18 +9,16 @@ export default defineConfig({
   fullyParallel: true,
   workers: 3,
   outputDir: '../../target/browser-results',
-  timeout: 20000,
+  use: { baseURL: 'http://127.0.0.1:4187' },
   projects: ['chromium', 'firefox', 'webkit'].map(browserName => ({
     name: browserName, use: {
       browserName,
       ...(browserName === 'firefox' && firefoxChannel ? { channel: firefoxChannel } : {}),
-      // Playwright switches the cache for the way back off, and here it is what is tested.
-      ...(browserName === 'chromium' ? { channel: 'chromium', launchOptions: { ignoreDefaultArgs: ['--disable-back-forward-cache'] } } : {}),
     },
   })),
   webServer: {
-    command: 'node server.mjs 4193',
-    url: 'http://127.0.0.1:4193/open',
+    command: 'node server.mjs',
+    url: 'http://127.0.0.1:4187',
     reuseExistingServer: false,
   },
 });

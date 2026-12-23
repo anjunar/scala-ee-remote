@@ -2,6 +2,14 @@
 
 ## 0.10.0 (not released)
 
+* **The earlier Remote is back as the base**: the code of `scala-ee-ui-remote` from Scala EE UI's repository as it was at
+  `84badb7`, unchanged, with its tests and its architecture. The first answer of a page is HTML with everything on it, and the
+  browser's program, 8 KB with gzip instead of 33, takes that markup over node by node.
+* It replaces everything that 0.9.0 has, whose interface is another one. Not there yet: islands, `scala-ee-remote-ember`,
+  files, `scala-ee-remote-cdi`, dragging, the form states that the browser keeps encrypted, the test kit, `remoteView` and
+  the plug-in.
+* It is not published. It builds with Scala EE UI at the same commit, not with 1.2.0.
+
 ## 0.9.0 (2026-12-23)
 
 The first version, a preview.

@@ -1,0 +1,123 @@
+package com.anjunar.scalaee.ui.remote
+
+import com.anjunar.scalaee.property.Subscription
+import com.anjunar.scalaee.ui.browser.Engine
+import com.anjunar.scalaee.ui.component.{AbstractComponent, UiEnvironment}
+import com.anjunar.scalaee.websocket.Session
+
+import java.util.concurrent.ConcurrentHashMap
+import scala.concurrent.duration.DurationInt
+import scala.jdk.CollectionConverters.*
+import scala.util.control.NonFatal
+
+/** One page that a browser asks for.
+  *
+  * @param url
+  *   the address the browser shows: path, query and fragment
+  * @param session
+  *   the connection the browser asks over; what its handshake found out about the caller is in its `userProperties`. When
+  *   the browser comes back after a loss, the page stays and the connection is another one.
+  * @param environment
+  *   the page's, whose `executionContext` continues its futures
+  */
+final class RemoteVisit private[remote] (val url: String, val session: Session, val environment: UiEnvironment)
+
+/** Pages that live on this server, each for one browser, which shows it and tells what its user does (docs/ARCHITECTURE.md
+  * 16). `page` makes the page's component, the same that the server renders for the first answer:
+  *
+  * {{{
+  * val ui = new RemoteUi(visit => new Document(visit.url, database))
+  *
+  * @ServerEndpoint("/ui")
+  * class UiEndpoint(ui: RemoteUi) extends RemoteEndpoint(ui)
+  * }}}
+  *
+  * The page's HTML names the program that shows it, [[RemoteClient]]. It has no line of the application's: what a handler
+  * does happens here. Work on a database it leaves to [[RemoteUi.later]], and a route's loader does it on a thread pool of
+  * its own.
+  *
+  * A `Property` belongs to one page, whose thread changes it. What several pages show together, each reads for itself, such
+  * as from a live query.
+  *
+  * One for the application, shared by all of its endpoint's instances.
+  */
+final class RemoteUi(page: RemoteVisit => AbstractComponent, val settings: RemoteSettings = RemoteSettings.default) {
+  private val pages            = new ConcurrentHashMap[String, RemotePage]
+  private val lock             = new Object
+  private var sweeping: Subscription | Null = null
+  @volatile private var closed = false
+
+  /** How many pages live, with and without a browser. */
+  def size: Int = pages.size
+
+  /** Ends every page; none begins any more. For the stop of the server, before it closes its connections. */
+  def close(): Unit = {
+    closed = true
+    pages.values.asScala.toVector.foreach(_.end())
+    lock.synchronized {
+      if (sweeping != null) sweeping.nn.close()
+      sweeping = null
+    }
+  }
+
+  private[remote] def open(url: String, cookies: String, session: Session, caller: Any, connection: RemoteConnection): Option[RemotePage] =
+    if (closed || pages.size >= settings.maxPages) None
+    else {
+      val visit = new RemoteVisit(url, session, settings.environment(url))
+      val opened = new RemotePage(this, Tokens.next(), caller, visit, cookies, page)
+      pages.put(opened.token, opened)
+      sweepLater()
+      opened.begin(connection)
+      Some(opened)
+    }
+
+  /** The page of that token, connected again: it lives, the caller is the same, and nothing is missing between `seen`, the
+    * last message the browser got, and the first that the page still has.
+    */
+  private[remote] def resume(token: String, seen: Int, caller: Any, connection: RemoteConnection): Option[RemotePage] =
+    Option(pages.get(token)).filter(found => found.caller == caller && found.resume(seen, connection))
+
+  private[remote] def ended(page: RemotePage): Unit = { val _ = pages.remove(page.token) }
+
+  /** While pages live, those are ended that nobody came back to, and connections closed that nothing is heard from. */
+  private def sweepLater(): Unit = lock.synchronized {
+    if (sweeping == null && !closed) sweeping = Engine.after(RemoteUi.SweepEvery) {
+      pages.values.asScala.toVector.foreach(_.sweep())
+      lock.synchronized { sweeping = null }
+      if (!pages.isEmpty) sweepLater()
+    }
+  }
+}
+
+object RemoteUi {
+  private val SweepEvery = 2.seconds
+
+  /** Runs `body` in the next turn of `component`'s page, once the current handler is done, unless the component is gone
+    * by then. For two things:
+    *
+    *   - Work that waits, on a database or another service. A handler runs in a batch (9.4), in which nothing may wait and
+    *     Scala EE ORM refuses to load; this is outside of it. What the handler changed before is shown meanwhile, such as
+    *     a button that is disabled. The page's other events wait for the work, and no other page does.
+    *   - News from outside, on a thread of its own, such as a live query's.
+    *
+    * {{{
+    * onClick { _ =>
+    *   saving.set(true)
+    *   later {
+    *     database.session(Session.current.save(task))
+    *     saving.set(false)
+    *   }
+    * }
+    * }}}
+    *
+    * A failure goes to the page's error handler.
+    */
+  def later(body: => Unit)(using component: AbstractComponent): Unit = {
+    val environment = component.environment
+    environment.dispatcher.execute { () =>
+      if (!component.isDisposed)
+        try body
+        catch { case NonFatal(error) => environment.errors.handle(error, "later") }
+    }
+  }
+}

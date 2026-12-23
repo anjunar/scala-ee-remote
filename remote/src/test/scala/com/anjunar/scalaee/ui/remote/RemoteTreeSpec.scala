@@ -1,0 +1,315 @@
+package com.anjunar.scalaee.ui.remote
+
+import com.anjunar.scalaee.ui.browser.Engine
+import com.anjunar.scalaee.ui.ssr.SsrCommentNode
+import org.scalatest.funsuite.AnyFunSuite
+
+import scala.util.Random
+
+/** The difference between what a browser has and what a tree is by now (16.3). */
+class RemoteTreeSpec extends AnyFunSuite {
+
+  private final class Pair {
+    var wakes  = 0
+    val tree   = new RemoteTree(() => wakes += 1, _())
+    val mirror = new Mirror
+
+    def element(tag: String, children: RemoteNode*): RemoteElement = {
+      val made = new RemoteElement(tag, tree)
+      children.foreach(made.insertBefore(_, None))
+      made
+    }
+    def text(value: String): RemoteText = new RemoteText(value, tree)
+
+    def show(): Unit = {
+      val out = new JsonText
+      tree.writeAll(out)
+      mirror.begin(Engine.parseJson(out.toString))
+      check()
+    }
+
+    /** Brings the browser up to date; the operations it took. */
+    def update(): String = {
+      val out = new JsonText
+      tree.writeChanges(out)
+      mirror.operations = 0
+      mirror.follow(Engine.parseJson(s"[$out]"))
+      check()
+      out.toString
+    }
+
+    private def check(): Unit = {
+      val shown = mirror.root.children.toVector.map(Mirror.show)
+      val meant = tree.root.shownChildren.toVector.map(Mirror.show)
+      assert(shown == meant)
+      assert(mirror.size == tree.size)
+    }
+  }
+
+  private def rows(pair: Pair, names: String*): Seq[RemoteElement] =
+    names.map(name => pair.element("li", pair.text(name)))
+
+  test("a tree is written with its parts, the empty ones left out") {
+    val pair = new Pair
+    val link = pair.element("a", pair.text("on \"it\"\n"))
+    link.setAttribute("href", "/x")
+    link.on("click")(_ => ())
+    val field = pair.element("input")
+    field.setProperty("value", "ä\u2028")
+    field.setStyle("color", "red")
+    pair.tree.root.insertBefore(pair.element("p", link, field), None)
+
+    val out = new JsonText
+    pair.tree.writeAll(out)
+
+    assert(out.toString == """[["p",0,[["a",{"href":"/x"},["on \"it\"\n"],0,0,"click"],["input",0,0,{"color":"red"},{"value":"ä""" + "\u2028" + """"}]]]]""")
+  }
+
+  test("listeners are written with what the browser is to do about them") {
+    val field = (new Pair).element("input")
+    field.on("input")(_ => ())
+    field.onInstead("drop")(_ => ())
+    val enter = field.onKeys(Seq("Enter", "Shift+Tab"))(_ => ())
+    assert(field.listenerNames == "input drop! keydown?\tEnter\tShift+Tab")
+    val all = field.on("keydown")(_ => ())
+    assert(field.listenerNames == "input drop! keydown\tEnter\tShift+Tab")
+    enter.close()
+    assert(field.listenerNames == "input drop! keydown")
+    all.close()
+    assert(field.listenerNames == "input drop!")
+  }
+
+  test("half a surrogate pair is escaped, a whole one is not") {
+    assert(new JsonText().string("\ud83d\ude00 \ud83d x \ude00").toString == "\"\ud83d\ude00 \\ud83d x \\ude00\"")
+  }
+
+  test("nothing is noted before a browser has the tree, and nothing where nothing changes") {
+    val pair = new Pair
+    val list = pair.element("ul", rows(pair, "a", "b")*)
+    pair.tree.root.insertBefore(list, None)
+    list.setAttribute("class", "x")
+    assert(pair.wakes == 0)
+
+    pair.show()
+    list.setAttribute("class", "x")
+    list.shownChildren.head.asInstanceOf[RemoteElement].shownChildren.head.asInstanceOf[RemoteText].setText("a")
+    list.removeStyle("color")
+
+    assert(pair.wakes == 0)
+    assert(pair.update() == "")
+  }
+
+  test("a value that changes several times is written once, as it is at the end") {
+    val pair = new Pair
+    val text = pair.text("0")
+    val item = pair.element("li", text)
+    pair.tree.root.insertBefore(item, None)
+    pair.show()
+
+    (1 to 9).foreach { i =>
+      text.setText(i.toString)
+      item.setAttribute("class", s"c$i")
+      item.setStyle("width", s"${i}px")
+    }
+    item.setAttribute("id", "gone")
+    item.removeAttribute("id")
+
+    assert(pair.update() == """["t",3,"9"],["a",2,{"class":"c9","id":null}],["s",2,{"width":"9px"}]""")
+  }
+
+  test("a row that is added, moved or removed is one operation") {
+    val pair = new Pair
+    val all  = rows(pair, (0 until 100).map(_.toString)*)
+    val list = pair.element("ul", all*)
+    pair.tree.root.insertBefore(list, None)
+    pair.show()
+
+    list.insertBefore(pair.element("li", pair.text("new")), Some(all(50)))
+    pair.update()
+    assert(pair.mirror.operations == 1)
+
+    list.insertBefore(all(99), Some(all(0)))
+    assert(pair.update() == s"""["+",${list.number},${all(0).number},[${all(99).number}]]""")
+
+    list.removeChild(all(7))
+    pair.update()
+    assert(pair.mirror.operations == 1)
+  }
+
+  test("rows that come together are one operation, in their order") {
+    val pair = new Pair
+    val list = pair.element("ul", rows(pair, "a", "e")*)
+    pair.tree.root.insertBefore(list, None)
+    pair.show()
+    val last = list.shownChildren.last
+
+    rows(pair, "b", "c", "d").foreach(list.insertBefore(_, Some(last)))
+
+    assert(pair.update() == """["+",2,5,[["li",0,["b"]],["li",0,["c"]],["li",0,["d"]]]]""")
+  }
+
+  test("what comes and goes between two messages is not in them") {
+    val pair = new Pair
+    val list = pair.element("ul")
+    pair.tree.root.insertBefore(list, None)
+    pair.show()
+
+    val row = pair.element("li", pair.text("short"))
+    list.insertBefore(row, None)
+    row.setAttribute("class", "x")
+    list.removeChild(row)
+
+    assert(pair.update() == "")
+  }
+
+  test("a node that moves out of one that goes stays the browser's node") {
+    val pair  = new Pair
+    val field = pair.element("input")
+    val old   = pair.element("div", pair.element("p", field))
+    pair.tree.root.insertBefore(old, None)
+    pair.show()
+    val number = field.number
+
+    pair.tree.root.insertBefore(pair.element("form", pair.element("label", field)), None)
+    pair.tree.root.removeChild(old)
+    pair.update()
+
+    assert(field.number == number)
+    assert(old.number == 0)
+  }
+
+  test("a node that was gone is new when it comes back, and its changes are noted again") {
+    val pair = new Pair
+    val text = pair.text("a")
+    val part = pair.element("p", text)
+    pair.tree.root.insertBefore(part, None)
+    pair.show()
+
+    pair.tree.root.removeChild(part)
+    pair.update()
+    text.setText("b")
+    pair.tree.root.insertBefore(part, None)
+    pair.update()
+    text.setText("c")
+
+    assert(pair.update().endsWith(""","c"]"""))
+  }
+
+  test("the anchors of virtual components are not the browser's business") {
+    val pair = new Pair
+    val list = pair.element("ul")
+    pair.tree.root.insertBefore(list, None)
+    pair.show()
+
+    val end = new SsrCommentNode("end")
+    list.insertBefore(new SsrCommentNode("start"), None)
+    list.insertBefore(end, None)
+    assert(pair.update() == "")
+    list.insertBefore(pair.element("li"), Some(end))
+    assert(pair.update() == """["+",2,0,[["li"]]]""")
+  }
+
+  test("clearing and filling an element again leaves the browser with what is there") {
+    val pair = new Pair
+    val all  = rows(pair, "a", "b", "c")
+    val list = pair.element("ul", all*)
+    pair.tree.root.insertBefore(list, None)
+    pair.show()
+
+    list.clearChildren()
+    list.insertBefore(all(2), None)
+    list.insertBefore(all(0), None)
+    pair.update()
+
+    assert(pair.mirror.text == "ca")
+  }
+
+  test("commands follow the changes, and a focus on nothing is none") {
+    val pair  = new Pair
+    val field = pair.element("input")
+    pair.tree.scrollTo(None)
+    pair.show()
+    val out = new JsonText
+    pair.tree.writeCommands(out, more = false)
+    assert(out.toString == """["y",""]""")
+
+    pair.element("input").focus()
+    field.focus()
+    pair.tree.pushUrl("/a?b=\"")
+    pair.tree.root.insertBefore(field, None)
+
+    assert(pair.update() == """["+",1,0,[["input"]]],["f",2],["u","/a?b=\""]""")
+  }
+
+  test("a longest rise") {
+    def rise(places: Int*): Seq[Int] = places.zip(RemoteTree.longestRise(places.toArray)).collect { case (place, true) => place }
+    assert(rise() == Nil)
+    assert(rise(0, 0) == Nil)
+    assert(rise(1, 2, 3) == Seq(1, 2, 3))
+    assert(rise(5, 1, 0, 2, 3, 4) == Seq(1, 2, 3, 4))
+    assert(rise(3, 1, 2, 0, 5, 4) == Seq(1, 2, 4))
+  }
+
+  test("whatever happens to a tree, the browser follows") {
+    (1 to 300).foreach { seed =>
+      val random = new Random(seed)
+      val pair   = new Pair
+      var spare  = Vector.empty[RemoteNode]
+      var count  = 0
+
+      def fresh(depth: Int): RemoteNode = {
+        count += 1
+        if (random.nextInt(3) == 0) pair.text(s"t$count")
+        else pair.element(s"e${random.nextInt(4)}", (0 until (if (depth == 0) 0 else random.nextInt(4))).map(_ => fresh(depth - 1))*)
+      }
+      def everything(of: RemoteElement): Vector[RemoteNode] = of.shownChildren.toVector.flatMap {
+        case element: RemoteElement => element +: everything(element)
+        case node                   => Vector(node)
+      }
+      def isBelow(node: RemoteNode, above: RemoteNode): Boolean =
+        (node eq above) || (node.parentElement match {
+          case Some(parent: RemoteElement) => isBelow(parent, above)
+          case _                           => false
+        })
+
+      (0 until 3).foreach(_ => pair.tree.root.insertBefore(fresh(3), None))
+      pair.show()
+
+      (1 to 12).foreach { _ =>
+        (0 to random.nextInt(8)).foreach { _ =>
+          val nodes    = everything(pair.tree.root)
+          val elements = pair.tree.root +: nodes.collect { case element: RemoteElement => element }
+          val parent   = elements(random.nextInt(elements.size))
+          def anchor   = {
+            val children = parent.shownChildren
+            if (children.isEmpty || random.nextInt(4) == 0) None else Some(children(random.nextInt(children.length)))
+          }
+          random.nextInt(9) match {
+            case 0 | 1 => parent.insertBefore(fresh(2), anchor)
+            case 2 if nodes.nonEmpty =>
+              val gone = nodes(random.nextInt(nodes.size))
+              gone.parentElement.get.removeChild(gone)
+              spare :+= gone
+            case 3 if spare.nonEmpty =>
+              val back = spare(random.nextInt(spare.size))
+              spare = spare.filterNot(_ eq back)
+              if (back.parentElement.isEmpty) parent.insertBefore(back, anchor)
+            case 4 | 5 if nodes.nonEmpty =>
+              val moved = nodes(random.nextInt(nodes.size))
+              // A component never moves into one of its own, nor two of them into each other between two messages.
+              if (!isBelow(parent, moved) && moved.number == 0 || (moved.parentElement.contains(parent)))
+                if (!anchor.contains(moved)) parent.insertBefore(moved, parent.shownChildren.find(node => !(node eq moved)))
+            case 6 =>
+              nodes.collect { case text: RemoteText => text }.headOption.foreach(_.setText(s"c${random.nextInt(100)}"))
+            case 7 => parent.setAttribute(s"a${random.nextInt(3)}", random.nextInt(9).toString)
+            case 8 =>
+              if (random.nextBoolean()) parent.removeAttribute(s"a${random.nextInt(3)}")
+              else parent.setProperty("value", random.nextInt(9).toString)
+            case _ => ()
+          }
+        }
+        withClue(s"seed $seed: ")(pair.update())
+      }
+    }
+  }
+}
