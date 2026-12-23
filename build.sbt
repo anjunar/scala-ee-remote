@@ -13,10 +13,11 @@
 //                  whole way, from the browser's request to the page and back. Not published.
 //   browser-tests  the pages of the Playwright suite in npm/browser-tests. Not published.
 //
-// The code came from Scala EE UI, where it was scala-ee-ui-remote up to 84badb7. It stands on what Scala EE UI will be in
-// 1.3: two openings that it needs there, the nodes of a server render and the cookies of the browser that shows a tree, are
-// in no release yet. So this build compiles Scala EE UI from its repository, at exactly the commit below, and publishes
-// nothing yet: an artifact would name a version of Scala EE UI that does not exist.
+// The code came from Scala EE UI, where it was scala-ee-ui-remote up to 84badb7. It needs Scala EE UI 1.3 for two openings,
+// the nodes of a server render and the cookies of the browser that shows a tree.
+//
+// Release: the version is in version.sbt; `publishAllLocal` publishes to the local Ivy repository, and `publishAllSigned`
+// stages signed for Maven Central, where scripts/publish-central.ps1 brings the bundle to. Nothing here publishes by itself.
 //
 // Checks
 //   remote/testFull remoteJS/testFull   the page's end, on the JVM and on Node.js
@@ -63,9 +64,9 @@ lazy val scalajsLibraryV = "1.23.0"
 lazy val mapperV         = "1.1.0"
 lazy val scalatestV      = "3.2.19"
 
-/** Scala EE UI with its islands and with the two openings, 1.3.0-SNAPSHOT. */
-lazy val uiCommit = "8025340e8ec2a3f40b78ecdc993df4db0742dc29"
-def ui(module: String): ProjectRef = ProjectRef(uri(s"https://github.com/anjunar/scala-ee-ui.git#$uiCommit"), module)
+/** Scala EE UI with its islands and with the two openings. */
+lazy val uiV = "1.3.0"
+def ui(modules: String*): Seq[ModuleID] = modules.map(module => "com.anjunar" %% s"scala-ee-ui-$module" % uiV)
 
 // Reflection's api and runtime have to be of one release on every class path (its check F1).
 ThisBuild / dependencyOverrides ++= Seq(
@@ -78,13 +79,13 @@ lazy val notPublished = Seq(publish / skip := true)
 /** The browser's program (16.4). */
 lazy val remoteClient = project
   .in(file("remote-client"))
-  // For the constants of EventRule and Watch, which the compiler writes into the program: nothing of the module is linked.
-  .dependsOn(ui("browserJS") % Provided)
   .enablePlugins(ScalaJSPlugin)
   .settings(
     name := "scala-ee-remote-client",
     notPublished,
     libraryDependencies += "org.scala-js" %% "scalajs-dom" % scalajsDomV,
+    // For the constants of EventRule and Watch, which the compiler writes into the program: nothing of the module is linked.
+    libraryDependencies ++= ui("browser").map(_ % Provided),
     scalaJSUseMainModuleInitializer := true,
     // 11 KB compressed instead of 17 or more. Scala.js gives the Closure compiler up some day; whatever minifies then can stand here.
     Compile / fullLinkJS / scalaJSLinkerConfig ~= closureCompiled
@@ -93,27 +94,19 @@ lazy val remoteClient = project
 def closureCompiled(config: org.scalajs.linker.interface.StandardConfig): org.scalajs.linker.interface.StandardConfig =
   config.withClosureCompiler(true)
 
-/** Scala EE UI's probe for Tier 1, compiled with the tests here: the module that has it brings Scala EE UI's own `remote`
-  * along, another design with the same package and the same names of classes as this one.
-  */
-def tier1Probe(sources: File): Seq[File] =
-  Seq("browser/conformance/BrowserProbe.scala", "ssr/conformance/StringProbe.scala").map(sources / "main" / "scala" / "com" / "anjunar" / "scalaee" / "ui" / _)
-
 /** Both rows of `remote`: the same sources, and the browser's program as one of them, a string that every platform has
   * without reading a file.
   */
 def remoteRow(platform: String): Seq[Setting[?]] = Def.settings(
   name            := "scala-ee-remote",
-  notPublished,
   // The endpoint's callbacks are found through its description, as the container's beans are.
   reflectionScope := ReflectionScope.Annotated,
   Compile / unmanagedSourceDirectories := Seq("scala", platform).map((ThisBuild / baseDirectory).value / "remote" / "src" / "main" / _),
   Test / unmanagedSourceDirectories    := Seq("scala", platform).map((ThisBuild / baseDirectory).value / "remote" / "src" / "test" / _),
-  libraryDependencies ++= Seq(
+  libraryDependencies ++= ui("ssr") ++ ui("browser-testkit", "browser-forms", "browser-router", "testkit").map(_ % Test) ++ Seq(
     "com.anjunar"   %% "scala-ee-websocket-api" % webSocketV,
     "org.scalatest" %% "scalatest"              % scalatestV % Test
   ),
-  Test / unmanagedSources ++= tier1Probe((ui("browser-conformance") / sourceDirectory).value),
   // What the test kit knows of a browser, which depends on this module itself.
   Test / unmanagedSources += (ThisBuild / baseDirectory).value / "remote-testkit" / "src" / "main" / "scala" / "com" / "anjunar" / "scalaee" / "ui" / "remote" / "testkit" / "Mirror.scala",
   Compile / sourceGenerators += Def.task {
@@ -126,7 +119,6 @@ def remoteRow(platform: String): Seq[Setting[?]] = Def.settings(
 /** The pages (16). */
 lazy val remote = project
   .in(file("remote"))
-  .dependsOn(ui("ssr"), ui("browser-testkit") % Test, ui("browser-forms") % Test, ui("browser-router") % Test, ui("testkit") % Test)
   .enablePlugins(ScalaEeReflectionPlugin)
   .settings(
     remoteRow("scala-jvm"),
@@ -138,35 +130,32 @@ lazy val remote = project
     ).map(_.excludeAll(ExclusionRule("org.scala-lang"), ExclusionRule("org.scala-js")))
   )
 
-/** The pages on Scala.js, for the browser tests. */
+/** The pages on Scala.js, for the browser tests. Not published. */
 lazy val remoteJS = project
   .in(file("remote/js"))
-  .dependsOn(ui("ssrJS"), ui("browser-testkitJS") % Test, ui("browser-formsJS") % Test, ui("browser-routerJS") % Test, ui("testkitJS") % Test)
   .enablePlugins(ScalaJSPlugin, ScalaEeReflectionPlugin)
-  .settings(remoteRow("scala-js"))
+  .settings(remoteRow("scala-js"), notPublished)
 
 /** CDI in the pages (16.9). */
 lazy val remoteCdi = project
   .in(file("remote-cdi"))
-  .dependsOn(remote, ui("cdi"))
+  .dependsOn(remote)
   .enablePlugins(ScalaEeCdiPlugin)
   .settings(
     name            := "scala-ee-remote-cdi",
-    notPublished,
     reflectionScope := ReflectionScope.Annotated,
-    libraryDependencies += "com.anjunar" %% "scala-ee-servlet-cdi" % servletV
+    libraryDependencies ++= ui("cdi") :+ "com.anjunar" %% "scala-ee-servlet-cdi" % servletV
   )
 
 /** What was entered in a form over a model, for the page that is made again (16.12). */
 lazy val remoteForms = project
   .in(file("remote-forms"))
-  .dependsOn(remote, ui("forms"))
+  .dependsOn(remote)
   .enablePlugins(ScalaEeReflectionPlugin)
   .settings(
     name            := "scala-ee-remote-forms",
-    notPublished,
     reflectionScope := ReflectionScope.Annotated,
-    libraryDependencies ++= Seq(
+    libraryDependencies ++= ui("forms") ++ Seq(
       "com.anjunar"   %% "scala-ee-json-mapper-time" % mapperV,
       "org.scalatest" %% "scalatest"                 % scalatestV % Test
     )
@@ -178,21 +167,20 @@ lazy val remoteTestkit = project
   .dependsOn(remote)
   .settings(
     name := "scala-ee-remote-testkit",
-    notPublished,
     libraryDependencies += "org.scalatest" %% "scalatest" % scalatestV % Test
   )
 
 /** An application as one is written with Remote. */
 lazy val sample = project
   .in(file("sample"))
-  .dependsOn(remoteCdi, remoteForms, remoteTestkit % Test, ui("browser-router"), ui("browser-forms"), ui("browser-controls"))
+  .dependsOn(remoteCdi, remoteForms, remoteTestkit % Test)
   .enablePlugins(ScalaEeCdiPlugin)
   .settings(
     name            := "scala-ee-remote-sample",
     notPublished,
     reflectionScope := ReflectionScope.Annotated,
     cdiApplication  := true,
-    libraryDependencies ++= Seq(
+    libraryDependencies ++= ui("browser-router", "browser-forms", "browser-controls") ++ Seq(
       "com.anjunar"   %% "scala-ee-websocket"           % webSocketV,
       "com.anjunar"   %% "scala-ee-cdi-runtime"         % cdiV,
       "com.anjunar"   %% "scala-ee-validation-property" % cdiV,
@@ -214,17 +202,25 @@ lazy val sampleClasspath = taskKey[Unit]("Writes the class path of the sample's 
   */
 lazy val browserTests = project
   .in(file("browser-tests"))
-  .dependsOn(remoteJS, remoteClient, ui("ssrJS"), ui("browser-routerJS"), ui("browser-formsJS"))
+  .dependsOn(remoteJS, remoteClient)
   .enablePlugins(ScalaJSPlugin, ScalaEeReflectionPlugin)
   .settings(
     name            := "scala-ee-remote-browser-tests",
     notPublished,
     reflectionScope := ReflectionScope.Annotated,
+    libraryDependencies ++= ui("browser-router", "browser-forms"),
     scalaJSLinkerConfig ~= (_.withModuleKind(ModuleKind.ESModule)),
     Compile / fastLinkJS / scalaJSLinkerOutputDirectory := (ThisBuild / baseDirectory).value / "target" / "browser-tests"
   )
 
+lazy val publishedProjects = Seq("remote", "remoteCdi", "remoteForms", "remoteTestkit")
+
 lazy val root = project
   .in(file("."))
   .aggregate(remote, remoteJS, remoteClient, remoteCdi, remoteForms, remoteTestkit, sample, browserTests)
-  .settings(name := "scala-ee-remote-root", notPublished)
+  .settings(
+    name := "scala-ee-remote-root",
+    notPublished,
+    addCommandAlias("publishAllLocal", publishedProjects.map(_ + "/publishLocal").mkString(";", ";", "")),
+    addCommandAlias("publishAllSigned", publishedProjects.map(_ + "/publishSigned").mkString(";", ";", ""))
+  )

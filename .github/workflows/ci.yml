@@ -1,6 +1,6 @@
 # Continuous integration of the checks the README lists under "Building from source": the page's end on the JVM and on
-# Node.js, and the Playwright suite in Chromium, Firefox and WebKit. sbt fetches Scala EE UI from its repository, at the
-# commit that build.sbt names; the other members of the family come from Maven Central.
+# Node.js, and the Playwright suite in Chromium, Firefox and WebKit. The other members of the family come from Maven
+# Central.
 name: CI
 
 on:

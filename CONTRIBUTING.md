@@ -20,8 +20,8 @@ change that departs from a decision says so and changes the document too.
 
 ## Building and testing
 
-[Building from source](README.md#building-from-source) in the README names the tools and the commands. Scala EE UI comes from
-its repository, at the commit that `build.sbt` names; the other members it builds on come from Maven Central.
+[Building from source](README.md#building-from-source) in the README names the tools and the commands. The other
+members it builds on come from Maven Central.
 
 The browser tests (`npm/browser-tests`) run in Chromium, Firefox and WebKit. Run them if your change touches the browser's
 program or the connection, and name them in the pull request.
