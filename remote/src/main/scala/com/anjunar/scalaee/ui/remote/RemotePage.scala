@@ -41,6 +41,9 @@ private[remote] object RemoteConnection {
     */
   val ForGood: CloseCode = CloseCodes.ViolatedPolicy
 
+  /** Nobody uses the page. The browser shows it on, and asks for another one when somebody is there. */
+  val Parked: CloseCode = CloseCode(4001)
+
   /** The browser has told more than the page takes, and would again: it stays as it is, for the user to copy what is there. */
   val TooLong: CloseCode = CloseCodes.TooBig
 }
@@ -80,6 +83,8 @@ private[remote] final class RemotePage(
   private var isWoken                             = false
   private var isInEvent                           = false
   private var isLooking                           = false
+  private var keptOpen                            = 0
+  private val parking                             = ui.settings.parking(caller)
 
   // Messages to the browser, `sent` the number of the last; those it has not confirmed, in order.
   private var sent   = 0
@@ -218,6 +223,17 @@ private[remote] final class RemotePage(
 
   /** Ends the page for good once it is done with what it does. Whoever calls this waits for nothing. */
   def endSoon(): Unit = dispatcher.execute(() => end(RemoteConnection.ForGood))
+
+  /** The browser says for how many seconds its user has done nothing, and seen nothing of the page. It does not wait for the answer. */
+  def unused(idle: Int, hidden: Int): Unit =
+    if (parking.isDue(idle, hidden)) dispatcher.execute { () => if (keptOpen == 0 && isShown) end(RemoteConnection.Parked) }
+
+  /** The page is not parked until this is closed. */
+  def keepOpen(): Subscription = {
+    keptOpen += 1
+    var isOpen = true
+    Subscription.onClose { if (isOpen) { isOpen = false; keptOpen -= 1 } }
+  }
 
   /** Called every two seconds: ends a page that nobody came back to or that is nobody's any more, and lets go of a browser
     * that says nothing.

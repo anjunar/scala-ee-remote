@@ -30,6 +30,7 @@ final class TestPage private[testkit] (server: TestPage.Server, opened: String) 
   private var wire: Wire | Null      = null
   private var isAway                 = false
   private var over                   = false
+  private var parked                 = false
   private var entries                = Vector(opened)
   private var entry                  = 0
   private var focused: Element | Null = null
@@ -141,6 +142,25 @@ final class TestPage private[testkit] (server: TestPage.Server, opened: String) 
     edits.clear()
     look()
     waitFor("The page has not come again")(token.nonEmpty || over)
+  }
+
+  /** Nobody does anything for very long. Answers whether the server has parked the page by that, which it does not where the page
+    * said [[RemoteUi.keepOpen]].
+    */
+  def leaveAlone(): Boolean = {
+    act {
+      wire.nn.send(s"""{"ping":1,"idle":$VeryLong,"hidden":$VeryLong}""")
+      tell(_.raw(",\"type\":\"#\""))
+    }
+    parked
+  }
+
+  /** The user is there again, and has the page that the server has parked. What they had entered is there again. */
+  def wake(): Unit = if (parked) {
+    parked = false
+    token = Unknown
+    look()
+    waitFor("The page has not come again")(token != Unknown && undone.isEmpty || over)
   }
 
   /** Closes the window. */
@@ -357,8 +377,9 @@ final class TestPage private[testkit] (server: TestPage.Server, opened: String) 
   private def act(does: => Unit): Unit = {
     look()
     if (over) throw new AssertionError("The page is over: its user is signed out.")
+    if (parked) throw new AssertionError("The page is parked, since it was left alone. Its user is there again with `wake`.")
     does
-    if (!isAway) waitFor("The page has not answered")(done >= said || over)
+    if (!isAway) waitFor("The page has not answered")(done >= said || over || parked)
   }
 
   private def tell(members: JsonText => Unit): Unit = {
@@ -393,7 +414,7 @@ final class TestPage private[testkit] (server: TestPage.Server, opened: String) 
       hear(next.nn)
       next = come.poll()
     }
-    if (wire == null && !isAway && !over) connect()
+    if (wire == null && !isAway && !over && !parked) connect()
   }
 
   private def waitFor(failure: String)(isSo: => Boolean): Unit = {
@@ -409,7 +430,7 @@ final class TestPage private[testkit] (server: TestPage.Server, opened: String) 
 
   private def hear(what: String | Int): Unit = what match {
     case Refused   => over = true; wire = null
-    case _: Int    => wire = null; come = new LinkedBlockingQueue
+    case code: Int => parked = code == Parked; wire = null; come = new LinkedBlockingQueue
     case text: String =>
       val message = Mirror.parse(text)
       def finish(): Unit = message.get("done").foreach { number =>
@@ -541,6 +562,12 @@ object TestPage {
 
   /** The code of a page that is over for good. */
   private[testkit] final val Refused = 1008
+
+  /** The code of a page that is parked. */
+  private final val Parked = 4001
+
+  /** Longer than any page waits for its user, in seconds. */
+  private final val VeryLong = 1_000_000_000
 
   /** No server gives a page this name. */
   private final val Unknown = "unknown"

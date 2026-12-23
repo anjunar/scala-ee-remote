@@ -15,7 +15,7 @@ object Main {
 
     def begin(): Unit = {
       val container = if (selector == null) dom.document else dom.document.querySelector(selector)
-      new RemoteClient(dom.document, container, (opened, received, ended) => connect(path, opened, received, ended)).start()
+      new RemoteClient(dom.document, container, (opened, received, ended) => connect(path, opened, received, ended), script.getAttribute("data-wake")).start()
     }
     // A program in the head runs before the page is there, unless its element says `defer`.
     if (dom.document.asInstanceOf[js.Dynamic].readyState.asInstanceOf[String] == "loading")

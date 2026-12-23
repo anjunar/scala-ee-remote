@@ -1,6 +1,6 @@
 package com.anjunar.scalaee.ui.remote
 
-import com.anjunar.scalaee.property.{ListProperty, Property}
+import com.anjunar.scalaee.property.{ListProperty, Property, Subscription}
 import com.anjunar.scalaee.ui.browser.{EventRule, Keys, UiEvent}
 import com.anjunar.scalaee.ui.component.{AbstractComponent, AbstractCustomComponent, UiEnvironment, UiErrorHandler}
 import com.anjunar.scalaee.ui.dsl.DslLayer
@@ -499,6 +499,55 @@ class RemotePageSpec extends AsyncFunSuite {
       _ = assert(!first.session.isOpen && ui.size == 0)
       _ = first.comeBack()
     } yield assert(first.session.closed.map(_.code.code).contains(1013))
+  }
+
+  test("a page that nobody uses is parked, unless it is to go on, and another one has what its browser has kept") {
+    var going: Subscription | Null = null
+    val ui      = page(visit => { counter(Property(0))(visit); button("play")(onClick(_ => going = RemoteUi.keepOpen())) }, RemoteSettings.default.withParking(_ => RemoteParking(60.seconds, 10.seconds)))
+    val browser = new TestBrowser(ui)
+    for {
+      _ <- shown(browser)
+      _ = browser.tell("""{"ping":1,"idle":59,"hidden":9}""")
+      _ = browser.click(browser.mirror.find("button")(1))
+      _ = browser.tell("""{"ping":1,"idle":60}""")
+      _ = browser.click(browser.mirror.find("button").head)
+      _ = browser.read()
+      _ = assert(browser.done == 2 && ui.size == 1)
+      _ = going.nn.close()
+      _ = going.nn.close()
+      _ = browser.tell("""{"ping":1,"idle":0,"hidden":10}""")
+      _ <- until(browser.session.closed.map(_.code.code).contains(4001))
+      _ = assert(ui.size == 0)
+      _ = browser.comeBack()
+      _ <- until { browser.read(); browser.trees == 2 }
+    } yield assert(ui.size == 1)
+  }
+
+  test("how long a page waits for its user is for who they are") {
+    val known = RemoteParking.byCaller(RemoteCaller(None, Some("ada")))
+    assert(!known.isDue(29 * 60, 299) && known.isDue(30 * 60, 0) && known.isDue(0, 300))
+    for (somebody <- Seq(None, RemoteCaller(None, None))) {
+      val other = RemoteParking.byCaller(somebody)
+      assert(!other.isDue(299, 59) && other.isDue(300, 0) && other.isDue(0, 60))
+    }
+    assert(!RemoteParking.never.isDue(Int.MaxValue, Int.MaxValue))
+  }
+
+  test("the more pages there are, the longer the others wait") {
+    val ui = page(visit => counter(Property(0))(visit), RemoteSettings.default.withMaxPages(5))
+    assert(ui.waking(isSignedIn = true) == Waking.AtOnce && ui.waking(isSignedIn = false) == Waking.OnSign)
+    val browsers = Seq.fill(4)(new TestBrowser(ui))
+    assert(ui.waking(isSignedIn = true) == Waking.AtOnce && ui.waking(isSignedIn = false) == Waking.OnTouch)
+    val last = new TestBrowser(ui)
+    assert(ui.waking(isSignedIn = true) == Waking.OnTouch)
+    (browsers :+ last).foreach(_.tell("""{"leave":1}"""))
+    assert(ui.waking(isSignedIn = false) == Waking.OnSign)
+  }
+
+  test("the document says what its page waits for") {
+    def attributes(waking: Waking) = RemoteClient.script("/ui.js", "/ui", waking).attributes.toMap
+    assert(!attributes(Waking.AtOnce).contains("data-wake"))
+    assert(attributes(Waking.OnSign)("data-wake") == "sign" && attributes(Waking.OnTouch)("data-wake") == "touch")
   }
 
   test("a ping is answered, before the page is there as well") {

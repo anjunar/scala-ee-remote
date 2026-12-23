@@ -4,7 +4,7 @@ Pages of [Scala EE UI](https://github.com/anjunar/scala-ee-ui) that live on the 
 fast and readable without JavaScript. Then the browser connects over a WebSocket and takes over the markup that is there, and
 from then on it shows the page and tells what its user does. A handler runs on the server, next to the database. The
 application is one JVM project: it compiles nothing to JavaScript and has no REST interface for its own pages. The browser
-gets one ready-made program of 11 KB with gzip, the same for every application.
+gets one ready-made program of 12 KB with gzip, the same for every application.
 
 Scala EE Remote is a member of the [Scala EE family](https://docs.anjunar.com/en/start/family), Jakarta EE's concepts in
 Scala 3. The family's entry on GitHub, with a link to every library: [anjunar/scala-ee](https://github.com/anjunar/scala-ee)
@@ -96,6 +96,37 @@ class UiEndpoint(pages: Pages) extends RemoteEndpoint(pages.ui)
 [sample](sample/src/main/scala/com/anjunar/scalaee/ui/remote/sample): `sbt sample/run`, then http://127.0.0.1:8080, with any name
 to sign in.
 
+## Pages for everybody
+
+The server has a page only while somebody uses it. A document that is only read costs it no more than the HTML, if it says that
+its page can wait for its user:
+
+```scala
+head.bind(RemoteClient.script(s"/${RemoteClient.fileName}", "/ui", ui.waking(isSignedIn = user.isDefined)))
+```
+
+A signed-in user's page is made at once, everybody else's with the first movement of the pointer, touch or key, and with many pages
+open only when somebody wants something of it. The first click counts: the page gets it as soon as it is there. `Waking` has the
+three rules to choose from by hand. Links, and forms with an `action`, work without a page.
+
+A page that nobody uses is *parked*: the browser goes on showing it, the server has it no more, and with the next movement it is made
+again, with what the user had entered. That is after 30 minutes without anything done, or 5 without being seen, for who is signed in, and
+after 5 and 1 for everybody else.
+
+```scala
+RemoteSettings.default.withParking {                                    // for how long, by the caller
+  case RemoteCaller(_, Some(_)) => RemoteParking(idleFor = 2.hours, hiddenFor = 30.minutes)
+  case caller                   => RemoteParking.byCaller(caller)
+}
+
+RemoteUi.keepOpen()                                                     // in a component: not while it is there
+```
+
+What a parked page does not remember is what a restart loses: give controls a unique `name`, and see
+[what the user has not saved](#what-the-user-has-not-saved). For the style sheet the document's root has `data-ui-remote`: `connecting`,
+`connected`, `lost`, `parked`, and `busy` if the server had no room for a page that somebody wanted to use. The sample has a page for
+everybody at http://127.0.0.1:8080/welcome.
+
 ## Files
 
 A file goes by HTTP beside the page's connection. The servlet for it stands below the path that the settings name:
@@ -171,7 +202,7 @@ page.await(page.title == "Customers")
 ```
 
 A second window is `browser.open` again, another user another `TestBrowser`. `page.lose()` and `comeBack()` break the connection,
-`remake()` is a restart of the server, `reload()` a reload. `field.attach(TestFile("new.csv", "text/csv", "..."))` chooses a file, and `page.takeFiles()`
+`remake()` is a restart of the server, `reload()` a reload, `leaveAlone()` a user who goes away until `wake()`. `field.attach(TestFile("new.csv", "text/csv", "..."))` chooses a file, and `page.takeFiles()`
 has those that the page gave. An island is a field, and `element.fire("picked", "May")` one of its events. `TestPage(ui, "/new")` does without a server. The sample's
 [tests](sample/src/test/scala/com/anjunar/scalaee/ui/remote/sample/OfficeSpec.scala) show it all.
 
@@ -179,7 +210,7 @@ The design, with the reasons for it and what it costs, is in [docs/ARCHITECTURE.
 
 ## What it does not have
 
-The Remote on `master` has these, and this one does not: pages that sleep while nobody uses them, dragging and windows that move, and `remoteCheck`.
+The Remote on `master` has these, and this one does not: dragging and windows that move, and `remoteCheck`.
 
 ## Building from source
 

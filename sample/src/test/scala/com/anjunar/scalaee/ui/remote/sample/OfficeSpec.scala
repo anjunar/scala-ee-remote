@@ -224,6 +224,31 @@ class OfficeSpec extends AnyFunSuite with BeforeAndAfterAll {
     page.close()
   }
 
+  test("the front page is everybody's, and waits for them") {
+    val visitor = new TestBrowser(server.address)
+    val answer  = visitor.get("/welcome")
+    assert(answer.body.contains("Open from Monday") && answer.body.contains("data-wake=\"sign\""))
+    assert(server.bean[Pages].front.size == 0)
+    val page = visitor.open("/welcome")
+    page.field("Your name").enter("Edith")
+    page.button("Call me").click()
+    assert(page.one("#answer").text == "We will call you, Edith.")
+    assert(page.leaveAlone() && server.bean[Pages].front.size == 0)
+    page.wake()
+    assert(page.field("Your name").value == "Edith" && server.bean[Pages].front.size == 1)
+    page.close()
+    assert(visitor.get("/").body.contains("Sign in"))
+  }
+
+  test("a page that was parked has with its user what they had not saved, and how they had left it") {
+    val page = signedIn("ada").open("/")
+    page.button("Mail addresses").click()
+    assert(page.leaveAlone())
+    page.wake()
+    page.await(page.one("#customers").text.contains("ada@example.org"))
+    page.close()
+  }
+
   test("a page is as the user has left it") {
     val page = signedIn("ada").open("/")
     page.button("Mail addresses").click()

@@ -53,6 +53,15 @@ final class RemoteUi(page: RemoteVisit => AbstractComponent, val settings: Remot
   /** How many pages live, with and without a browser. */
   def size: Int = pages.size
 
+  /** When the page is to come alive whose document is rendered now: at once for who is signed in, and for everybody else with the first sign
+    * of them, so that who only reads costs nothing more. The more pages there are, the longer they wait: from four fifths of `maxPages` on
+    * until somebody wants something of them.
+    */
+  def waking(isSignedIn: Boolean): Waking =
+    if (isSignedIn && size < settings.maxPages) Waking.AtOnce
+    else if (size < settings.maxPages * 4L / 5) Waking.OnSign
+    else Waking.OnTouch
+
   /** Ends the pages of these callers, such as of a user who is locked out. Their browsers load the document again and show
     * what the application answers by then. The pages of a session that ends do so by themselves.
     */
@@ -151,4 +160,9 @@ object RemoteUi {
         catch { case NonFatal(error) => environment.errors.handle(error, "later") }
     }
   }
+  /** The page of `component` goes on while nobody uses it, until the component is gone or this is closed: it plays music, or shows what
+    * happens just now to somebody who only looks. In a first answer it means nothing.
+    */
+  def keepOpen()(using component: AbstractComponent): Subscription =
+    RemotePage.of(component).fold(Subscription.onClose(()))(page => component.own(page.keepOpen()))
 }

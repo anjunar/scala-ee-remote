@@ -13,19 +13,24 @@ import com.anjunar.scalaee.ui.html.HeadEntry
   */
 object RemoteClient {
 
-  /** The program: about 10 KB on its way, compressed. */
+  /** The program: about 12 KB on its way, compressed. */
   def source: String = RemoteClientSource.parts.mkString
 
   /** `scala-ee-ui-remote-<hash>.js`, where the hash is the program's. */
   def fileName: String = s"scala-ee-ui-remote-${RemoteClientSource.hash}.js"
 
-  /** The head's entry for the program at `src`, which connects to the [[RemoteEndpoint]] at the path `socket`. */
-  def script(src: String, socket: String): HeadEntry =
-    HeadEntry.script("ui-remote", src, "defer" -> "", "data-socket" -> socket)
+  /** The head's entry for the program at `src`, which connects to the [[RemoteEndpoint]] at the path `socket`, at once or
+    * when its user is there. [[RemoteUi.waking]] answers what is good for whom.
+    */
+  def script(src: String, socket: String, waking: Waking = Waking.AtOnce): HeadEntry =
+    HeadEntry.script("ui-remote", src, (("defer" -> "") +: how(socket, waking))*)
 
   /** The same with the program in the page: nothing to serve, for some kilobytes more in every page. A content security
     * policy has to allow it.
     */
-  def inline(socket: String): HeadEntry =
-    HeadEntry("ui-remote", "script", Seq("data-socket" -> socket), Some(source), rawText = true)
+  def inline(socket: String, waking: Waking = Waking.AtOnce): HeadEntry =
+    HeadEntry("ui-remote", "script", how(socket, waking), Some(source), rawText = true)
+
+  private def how(socket: String, waking: Waking): Seq[(String, String)] =
+    Seq("data-socket" -> socket, "data-wake" -> waking.name).filter(_._2.nonEmpty)
 }

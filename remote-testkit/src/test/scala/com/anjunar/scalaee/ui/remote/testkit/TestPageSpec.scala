@@ -167,4 +167,26 @@ class TestPageSpec extends AnyFunSuite {
     assert(shown.text == "Add\n3")
     shown.close()
   }
+
+  test("a page that is left alone is parked, and has with its user what they have entered") {
+    val shown = page {
+      val name = Property("")
+      tag("input", "name" -> "name") {
+        val self = summon[Tag]
+        on("input")(_ => name.set(property[String]("value").getOrElse("")))
+        self.own(name.observe(setProperty("value", _)))
+      }
+      div(text(name.map(_.toUpperCase)) {})
+      button("Play")(onClick(_ => RemoteUi.keepOpen()))
+    }
+    shown.field("name").enter("ada")
+    assert(shown.leaveAlone())
+    assert(shown.text.contains("ADA"))
+    assertThrows[AssertionError](shown.button("Play").click())
+    shown.wake()
+    assert(shown.text.contains("ADA") && shown.field("name").value == "ada")
+    shown.button("Play").click()
+    assert(!shown.leaveAlone())
+    shown.close()
+  }
 }

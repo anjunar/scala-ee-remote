@@ -59,7 +59,10 @@ abstract class RemoteEndpoint(ui: RemoteUi) {
       catch { case NonFatal(_) => null }
     parsed match {
       case RemoteEndpoint.Message(message) =>
-        if (message.has("ping")) pong(session)
+        if (message.has("ping")) {
+          pong(session)
+          if (message.has("idle")) page.foreach(_.unused(message.int("idle"), message.int("hidden")))
+        }
         else if (message.has("open")) open(message, session)
         else if (message.has("leave")) page.foreach(_.end())
         else if (message.has("seen") || message.has("n")) page.foreach { page =>

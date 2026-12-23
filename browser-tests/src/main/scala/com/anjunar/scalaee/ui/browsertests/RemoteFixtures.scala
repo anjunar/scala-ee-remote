@@ -28,6 +28,7 @@ import com.anjunar.scalaee.ui.html.Paragraph.paragraph
 import com.anjunar.scalaee.ui.html.TextComponent.text
 import com.anjunar.scalaee.ui.html.Ul.ul
 import com.anjunar.scalaee.ui.html.{AttributeDsl, DocumentHead, ElementComponent, HeadEntry, Html}
+import com.anjunar.scalaee.ui.remote.RemoteUi
 import com.anjunar.scalaee.ui.router.RouterLink.routerLink
 import com.anjunar.scalaee.ui.router.{At, Page, PageContract, Router, RouterConfig}
 import com.anjunar.scalaee.ui.ssr.UiServer
@@ -63,6 +64,8 @@ trait RemotePages {
   def choice: Page
   @At("/island")
   def island: Page
+  @At("/shelf")
+  def shelf: Page
 }
 
 object RemotePages extends PageContract[RemotePages] {
@@ -73,6 +76,7 @@ object RemotePages extends PageContract[RemotePages] {
 final class RemoteWorld {
   val sent: mutable.ArrayBuffer[String] = mutable.ArrayBuffer.empty
   val keys: mutable.ArrayBuffer[String] = mutable.ArrayBuffer.empty
+  var shelf: Seq[String]                = Seq("ink", "paper", "wax")
 }
 
 final class RemoteDocument(url: String, environment: UiEnvironment, world: RemoteWorld, boot: Boolean) extends Html {
@@ -191,6 +195,32 @@ final class RemoteDocument(url: String, environment: UiEnvironment, world: Remot
       }
       div { AttributeDsl.setAttribute("id", "around"); on("keydown")(event => world.keys += s"around ${event.key}"); input("beside", standalone = true) { id = "beside" } }
     })
+
+    def shelf: Page = Shelf()
+  }
+
+  private object Shelf {
+    def apply(): Page = Future.successful(section {
+      heading(1) { text("Shelf") {} }
+      ul {
+        id = "shelf"
+        foreach(ListProperty(world.shelf*)) { thing =>
+          li {
+            text(thing) {}
+            button("Take") { buttonType("button"); onClick(_ => world.sent += s"take $thing") }
+          }
+        }
+      }
+      form(new Letter) { edited ?=>
+        input(_.subject) { id = "subject" }
+        selectInput(_.kind, Seq(SelectOption("plain", Property("Plain")), SelectOption("sealed", Property("Sealed")))) { id = "kind" }
+        button("Order") { id = "order"; buttonType("submit") }
+        on("submit") { _ => world.sent += s"order ${edited.value.get.subject.get}|${edited.value.get.kind.get}" }
+      }
+      press("play") { val _ = RemoteUi.keepOpen() }
+      paragraph { id = "words"; text("Nothing to do here.") {} }
+      div { AttributeDsl.setAttribute("style", "height: 3000px") }
+    })
   }
 
   private val router = new Router(RemotePages.routes(Content), url, RemotePages.config)
@@ -231,11 +261,15 @@ object RemoteFixtures {
   })
 
   /** Shows the page of this document, as the program of `RemoteClient.script` does over a WebSocket. */
-  @JSExport def start(delay: Double): Unit = bench.start(dom.document, delay)
+  @JSExport def start(delay: Double, wake: js.UndefOr[String]): Unit = bench.start(dom.document, delay, wake.orNull)
   @JSExport def delay(value: Double): Unit = bench.latency = value
 
   @JSExport def cut(reachable: Boolean): Unit = bench.cut(reachable)
   @JSExport def reach(): Unit                 = bench.reach()
+  @JSExport def shut(): Unit                  = bench.shut()
+
+  /** What is on the shelf by now. */
+  @JSExport def stock(things: js.Array[String]): Unit = world.shelf = things.toSeq
 
   /** The server starts anew: it knows nothing of the pages it had. */
   @JSExport

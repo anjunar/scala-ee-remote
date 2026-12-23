@@ -258,6 +258,25 @@ test('what was entered outlives a restart of the server, and signing in again', 
   } finally { await next.stop(); }
 });
 
+test('a page for everybody has no connection until its user is there, and their first click counts', async ({ page }) => {
+  const sockets = [];
+  page.on('websocket', socket => sockets.push(socket.url()));
+  await page.goto(`${office.address}/welcome`);
+  await page.waitForSelector('html[data-ui-remote=parked]');
+  await expect(page.locator('h1')).toHaveText('The office');
+  await page.waitForTimeout(300);
+  expect(sockets).toEqual([]);
+  await page.fill('[name=name]', 'Edith');
+  await press(page, 'Call me');
+  await expect(page.locator('#answer')).toHaveText('We will call you, Edith.');
+  expect(sockets.length).toBe(1);
+  // It is as fast as any other page of its kind: the click alone is enough.
+  await page.reload();
+  await page.waitForSelector('html[data-ui-remote=parked]');
+  await press(page, 'Call me');
+  await expect(page.locator('#answer')).toHaveText('Who are you?');
+});
+
 test('a browser that the server knows no more shows what the server answers now', async ({ page }) => {
   const own = await start();
   await signIn(page, 'ada', own.address);

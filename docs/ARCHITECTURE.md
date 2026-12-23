@@ -23,9 +23,9 @@ class UiEndpoint(ui: RemoteUi) extends RemoteEndpoint(ui)
 head.bind(RemoteClient.script(src = s"/${RemoteClient.fileName}", socket = "/ui"))
 ```
 
-An application on Remote is one JVM project: pages of the browser's components, a server, and what the server has anyway, such as a database. It compiles nothing to JavaScript and has no REST interface between its page and its data. The browser gets one program of about 10 KB (Brotli; 11 KB with gzip), the same for every application, and that program knows no component and no application.
+An application on Remote is one JVM project: pages of the browser's components, a server, and what the server has anyway, such as a database. It compiles nothing to JavaScript and has no REST interface between its page and its data. The browser gets one program of about 11 KB (Brotli; 12 KB with gzip), the same for every application, and that program knows no component and no application.
 
-What it is good for, and what not: pages for people who are connected, forms, lists, administration, everything that shows a server's data. Not a page that has to work without a connection, that answers a pointer while it moves (drawing, games, dragging), or whose visitors are too many to keep a page of each in memory. There the components run in the browser, as they do without Remote, and they are the same components.
+What it is good for, and what not: pages for people who are connected, forms, lists, administration, everything that shows a server's data. Not a page that has to work without a connection, that answers a pointer while it moves (drawing, games, dragging), or that very many people use at the same moment: a page of each is in memory while they do (16.14). There the components run in the browser, as they do without Remote, and they are the same components.
 
 ### 16.1 What it stands on
 
@@ -50,7 +50,7 @@ Each connection has a page of its own: a component tree on the server, mounted l
 
 *No diff of two trees.* The nodes that changed are known, so a page with 10,000 rows costs what changed in it. *No template language.* What other systems find by comparing rendered templates, holders say themselves.
 
-The first answer of the server stays an ordinary server render (12.2): fast, readable without JavaScript, with its status and its head for a search engine. Its tree is thrown away. The program connects, the server makes the page again as a living one, and the program takes over the markup that is there: what is as the tree says stays untouched. Two reasons for making it twice: a visitor who never connects costs no memory, and the connection may arrive at another server than the first answer came from.
+The first answer of the server stays an ordinary server render (12.2): fast, readable without JavaScript, with its status and its head for a search engine. Its tree is thrown away. The program connects, at once or when its user is there (16.14), the server makes the page again as a living one, and the program takes over the markup that is there: what is as the tree says stays untouched. Two reasons for making it twice: a visitor who never connects costs no memory, and the connection may arrive at another server than the first answer came from.
 
 ### 16.3 The protocol
 
@@ -63,7 +63,7 @@ JSON messages over a WebSocket. Both directions are queues with numbers. The pag
 | `{"n", "type": "#", "news"}` | What the watches tell, without an event |
 | `{"n", "url"}` | Back or Forward led here |
 | `+…`, `=…` | A part of a long message, and its last (16.13) |
-| `{"seen": n}`, `{"ping": 1}`, `{"leave": 1}` | Message `n` arrived, which an event may say as well; somebody is there; the user goes for good |
+| `{"seen": n}`, `{"ping": 1, "idle"?, "hidden"?}`, `{"leave": 1}` | Message `n` arrived, which an event may say as well; the browser is there, and for how many seconds its user has done nothing and not seen the page (16.14); the user goes for good |
 
 | From the server | |
 |---|---|
@@ -71,6 +71,15 @@ JSON messages over a WebSocket. Both directions are queues with numbers. The pag
 | `{"n", "done"?, "do"?}` | Event `done` is finished; operations: insert or move, remove, text, attributes, styles, properties, listeners, address and back, scroll of the page and of an element, bring into sight, focus, cookie, a file to save, a watch and its end |
 | `{"keep": text}` | For the page that follows (16.12); nothing any more if it is empty |
 | `{"resumed": true, "done"}`, `{"failed": true}`, `{"pong": true}` | The page is still there; it cannot be made; the server is there |
+
+A connection that the server closes says with its code what follows. The browser comes again, but not at once or not to the same page after these:
+
+| Code | |
+|---|---|
+| 1008 | The page is over with its session: the document is loaded again (16.9) |
+| 1009 | Its long texts are too long: `over` (16.13) |
+| 1013 | The server has as many pages as it may have. A page that waits for its user goes on waiting (16.14), another one tries again |
+| 4001 | Nobody uses the page: `parked` (16.14) |
 
 * **An event brings the values along.** A handler that reads a control sees what the user saw when they clicked. Values are applied before the handlers run.
 * **The server knows what the user typed.** A value that comes back as the same is no operation, so an answer never overwrites what was typed after it.
@@ -103,6 +112,8 @@ A listener that wants it otherwise says so: `throttle(50.millis)` for a field wh
 | Canvas, clipboard, WebAuthn, anything on `dom.*` | An island (16.13) |
 | A plain file input: the page hears that one was chosen, not its content | `fileUpload` (16.11) |
 
+**What it is at** stands at the document's root, `data-ui-remote`, for the application's style sheet: `connecting`, `connected`, `lost` while there is no connection, `parked` and `busy` (16.14), `over` (16.13).
+
 ### 16.5 Address, Back and Forward
 
 The router is the browser's (12.7) and its history that of the browser: a navigation changes the tree and is told as an operation, in the same message, so that address and page change together. Back and Forward are told as events. The program restores the scroll position. A link within the application is followed by the page if the user clicked it plainly; with a modifier, another button, `target` or `download`, or to another host, it is the browser's.
@@ -110,9 +121,10 @@ The router is the browser's (12.7) and its history that of the browser: a naviga
 ### 16.6 Lifetime
 
 * **A page lives as long as its connection, and `keepFor` longer** (30 seconds). A browser that comes back in time finds the page as it left it, what happened meanwhile included. Its components are disposed after that, with everything that they own.
+* **A page that nobody uses is parked** before that (16.14), though its browser still shows it.
 * **After it, or after a restart of the server, the page is made again** at the address the browser shows. What the user typed and had not saved is not lost: the program puts it into the controls of the new page and tells it as if it was typed again, for controls whose `name` is unique. Other state is gone unless it is in the address or saved, or the page leaves it behind (16.12). A deployment is a restart.
 * **`caller`** of the endpoint says who is asking (16.9). A page is given back only to the caller who opened it, over a token of 192 random bits. Which origins may connect is the WebSocket deployment's to say: by default the server's own, so that no other site's page opens one with the visitor's cookies.
-* **`maxPages`** (10,000) limits the memory. A browser beyond it keeps the page as rendered and tries again.
+* **`maxPages`** (10,000) limits the memory. A browser beyond it keeps the page as rendered and tries again, one with a page for everybody only when its user wants something (16.14).
 * **Several servers** need no shared state. A connection has to come back to its server only for the 30 seconds to be of use; otherwise it finds a new page.
 
 **Threads.** A page has one turn at a time (12.5). A handler runs in a batch, in which nothing may wait, and Scala EE ORM refuses to load there. Work that waits is left to `RemoteUi.later`:
@@ -175,7 +187,7 @@ A message over a WebSocket is no request: it brings no session, no user and no c
 
 A call that does something returns when the page is done with it, since the protocol numbers events and says which are done. What a handler leaves to `later`, a timer or a service comes after that, and is waited for: `await` for any condition, and every lookup until there is such an element. No test sleeps.
 
-There are two ways to a page. `TestBrowser(address)` is for the whole application on a server of its own: it asks for documents, sends forms, keeps its cookies, follows the document's `RemoteClient.script`, and so meets the deployment's sign-in, its sessions and its beans. `TestPage(ui)` is for a page alone, whose messages are calls. Both lose their connection and come back when the test says so, and `remake` is what a page goes through at a restart of the server.
+There are two ways to a page. `TestBrowser(address)` is for the whole application on a server of its own: it asks for documents, sends forms, keeps its cookies, follows the document's `RemoteClient.script`, and so meets the deployment's sign-in, its sessions and its beans. `TestPage(ui)` is for a page alone, whose messages are calls. Both lose their connection and come back when the test says so, and `remake` is what a page goes through at a restart of the server. `leaveAlone` is a user who goes for a long time, and answers whether the page was parked by it; `wake` is that they are back.
 
 It does not lay out: nothing has a size or a place, and a list shows the rows of its first height. What depends on that is for a browser's test.
 
@@ -219,7 +231,38 @@ An editor, a map, a chart: what draws at the speed of the hand runs in the brows
 
 **A page that is made again leaves the island standing.** After a restart of the server it goes on as it is, with its cursor and what can be undone, and the new page gets its value. After a reload it is filled anew, and has its text if the form has (16.12).
 
-### 16.14 Not in it
+### 16.14 Parked pages
+
+A living page costs the server its tree. So there is one only while somebody uses it: the page of a document that is only read is never made, and that of a user who has gone is thrown away. The browser shows what it has either way. It is the same state, *parked*, and there is one way out of it: the page is made again, as after a restart of the server (16.6).
+
+**When a page comes alive** the document says, since the server knows best who asks for it: `RemoteClient.script(src, socket, waking)`.
+
+| `Waking` | The page is made |
+|---|---|
+| `AtOnce` | When the document is there. That is what holds if nothing is said |
+| `OnSign` | With the first sign of a human: the pointer moves, a finger or a button goes down, a key, the wheel |
+| `OnTouch` | When its user wants something of it: they click where no link is, enter or choose something, send a form, scroll a list |
+
+`RemoteUi.waking(isSignedIn)` answers with the first for who is signed in and with the second for everybody else, and from four fifths of `maxPages` on with the third. A robot gives no sign, so there is no list of robots. A link leads to the next document without a page, and a form with an `action` is sent by the browser: what works without JavaScript needs none. A page that is never to live leaves the program out. A document that waits says nothing of who reads it, so everybody may get the same one from a cache.
+
+**The first click counts.** What a user clicks and sends before their page is there, and there is always a moment of that, also with `AtOnce`, the program keeps. The new page gets first what was entered and then the clicks, in their order. It gets them only if they mean the same as before: for each, what was clicked and what is around it, among others of its kind, has to read as it did. A list whose rows have moved up meanwhile hears nothing of it, for it would be the wrong row that is deleted. Nor is a form sent where one of the entries found no field any more. The user sees that nothing has happened, and clicks again. Of other events nothing is kept, and what an island says before there is a page nobody hears.
+
+**When a page is parked** the browser knows and the server decides. With its ping, every 20 seconds, the program says for how long its user has done nothing, and for how long the window has not been seen. It does not while a file is on its way, or an event that the page has not finished. `RemoteSettings.withParking` says by the caller how long is too long:
+
+| By `RemoteParking.byCaller` | Nobody does anything | Nobody sees it |
+|---|---|---|
+| Who is signed in | 30 minutes | 5 minutes |
+| Everybody else | 5 minutes | 1 minute |
+
+`RemoteParking.never` leaves every page alone, and `RemoteUi.keepOpen()` in a component that one, as long as the component is there: something is playing, or a wall shows what happens now.
+
+**What comes back is what a restart leaves**: what is in the address, what was typed into controls with a name of their own, and, with `withStates`, forms and `remembered` values (16.12), which the page tells its browser before it goes. Everything else begins anew, such as an open menu. The page stands as it was until its user is at it again, and what they click then is kept as above. A page of somebody signed in comes back as soon as it is seen, so mostly before anybody has done anything. Back and Forward to another address wake it, a place on the same page does not. A page that the browser keeps whole while another one is shown (its back/forward cache) is parked at once.
+
+**When there is no room**, a page with a rule goes on waiting, now for a touch in any case. If its user had wanted something, the state is `busy` for that: the application can say so. What they had clicked is dropped, and they try again.
+
+*Cost.* A parked page is nothing on the server, and about 1 KB in the browser's program. *What it does not do:* a parked page shows what was true when it was left. If its user signs out in another window, it stands there until somebody is at it, and only then the document is loaded again. Where that must not be, `RemoteParking.never` keeps those pages alive, and they end with the session (16.9).
+
+### 16.15 Not in it
 
 JavaFX, Android and iOS as a remote client. The protocol knows elements and attributes; for a toolkit it would need a vocabulary of its own. Components of the page inside an island. A page that moves to another server.
 

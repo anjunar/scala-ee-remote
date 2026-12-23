@@ -23,12 +23,17 @@ trait Pipe extends js.Object {
   * @param connect
   *   opens a way to the server. Its first argument is to be called when messages can be sent, the second with each
   *   message of the server, the third when the way is gone, with a WebSocket's code of the reason: 1008 says that the
-  *   server has no page for this browser any more, or refuses it, and 1009 that it has told more than the page takes.
+  *   server has no page for this browser any more, or refuses it, 1009 that it has told more than the page takes, 1013 that
+  *   there is no room for one now, and 4001 that the page is parked.
+  * @param wake
+  *   what the document waits for before it asks the server for its page: `sign` for a sign of its user, `touch` until they
+  *   want something of it, `null` for nothing
   */
 final class RemoteClient(
     document: dom.HTMLDocument,
     container: dom.Node,
-    connect: js.Function3[js.Function0[Unit], js.Function1[String, Unit], js.Function1[Int, Unit], Pipe]
+    connect: js.Function3[js.Function0[Unit], js.Function1[String, Unit], js.Function1[Int, Unit], Pipe],
+    wake: String = null
 ) {
   import RemoteClient.*
 
@@ -49,11 +54,25 @@ final class RemoteClient(
   private var ways = 0
   private var way  = 0
 
-  // How often to come over a new way while the user does something, as the server says, since when this one is there, and
-  // whether the user has done something since.
+  // How often to come over a new way while the user does something, as the server says, and since when this one is there.
   private var renewEvery = 0
   private var reachedAt  = 0.0
-  private var isUsed     = false
+
+  // When the user was last seen to do something, where the pointer was then, and since when the page is hidden.
+  private var usedAt   = 0.0
+  private var pointer  = ""
+  private var hiddenAt = 0.0
+
+  // Whether the server has no page of this one until its user is there, and the address that it had then. Whether it takes
+  // more than a sign of them, and whether they have wanted something of it since.
+  private var isParked   = false
+  private var parkedAt   = ""
+  private var needsTouch = wake == OnTouch
+  private var isWanted   = false
+
+  // What the user did while no page heard of it, and what they saw of it.
+  private val held  = js.Array[dom.Event]()
+  private var looks = js.Array[String]()
 
   // What the server calls each node, in the order in which both sides count them (16.3).
   private var nodes = new Native.Map[Int, dom.Node]
@@ -118,14 +137,20 @@ final class RemoteClient(
   private var backTo = 0.0
 
   def start(): Unit = {
-    val changed: js.Function1[dom.Event, Unit] = event => noteTyped(event.target)
+    val changed: js.Function1[dom.Event, Unit] = event => {
+      noteTyped(event.target)
+      want()
+    }
     window.addEventListener("input", changed, true)
     window.addEventListener("change", changed, true)
     // What was typed before this program ran, or what the browser filled in.
     each(controls())(control => if (isEdited(control)) of(control).edited = true)
 
     window.addEventListener("popstate", (event: dom.PopStateEvent) => {
-      if (token != "") {
+      if (isParked) {
+        // To a place on it the browser goes by itself.
+        if (parkedAt != address) come()
+      } else if (token != "") {
         val state = event.state.asInstanceOf[js.Dynamic]
         moved(if (state != null && !js.isUndefined(state.y)) state.y.asInstanceOf[Double] else -1)
       }
@@ -134,18 +159,107 @@ final class RemoteClient(
       if (isUp) {
         release()
         write(js.Dynamic.literal(leave = 1))
-        token = ""
+        park("parked")
         pipe.close()
       }
     })
     // Back in a page that the browser kept while another one was shown.
-    window.addEventListener("pageshow", (event: dom.Event) => if (event.asInstanceOf[js.Dynamic].persisted.asInstanceOf[Boolean]) come())
-    window.addEventListener("online", (_: dom.Event) => if (!isUp) come())
-    val used: js.Function1[dom.Event, Unit] = _ => isUsed = true
-    each(js.Array("pointerdown", "keydown", "wheel"))(kind => window.addEventListener(kind, used, true))
+    window.addEventListener("pageshow", (event: dom.Event) => if (event.asInstanceOf[js.Dynamic].persisted.asInstanceOf[Boolean]) show())
+    document.addEventListener("visibilitychange", (_: dom.Event) => if (isHidden) hiddenAt = now else show())
+    window.addEventListener("online", (_: dom.Event) => if (!isUp && !isParked) come())
+    each(js.Array("pointermove", "pointerdown", "keydown", "wheel"))(kind => window.addEventListener(kind, notice, true))
+    each(js.Array("click", "submit"))(kind => window.addEventListener(kind, hold))
+    // A list has no more than its first rows without its page.
+    window.addEventListener("scroll", (event: dom.Event) => if (isParked && isInside(event.target, Lists, null)) want(), true)
     window.setInterval(() => tick(), PingEvery)
-    come()
+    // What was entered before a reload is for the user to see.
+    if (wake == null || kept(_.getItem(StateKey)) != null) come() else park("parked")
   }
+
+  private def now: Double = window.performance.now()
+
+  // ---------------------------------------------------------------------------------------------------- the parked page
+
+  /** The server has no page of this one until its user is there, who reads on in what is shown. */
+  private def park(name: String): Unit = {
+    isParked = true
+    parkedAt = address
+    state(name)
+  }
+
+  /** Any sign of the user. Browsers tell of a pointer that moves also when something moves under it. */
+  private val notice: js.Function1[dom.Event, Unit] = event => {
+    val source = event.asInstanceOf[js.Dynamic]
+    val before = pointer
+    val moves  = event.`type` == "pointermove"
+    if (moves) pointer = source.clientX.toString + " " + source.clientY
+    if (!moves || before != "" && before != pointer) {
+      usedAt = now
+      if (isParked && !needsTouch) come()
+    }
+  }
+
+  /** The user wants something of the page. */
+  private def want(): Unit = if (!isMet) {
+    isWanted = true
+    if (isParked) come()
+  }
+
+  /** The page is seen again. One that did not wait for its user at first does not now. */
+  private def show(): Unit = {
+    usedAt = now
+    if (isParked && wake == null) come()
+  }
+
+  private def isHidden: Boolean = isTrue(document.asInstanceOf[js.Dynamic].hidden)
+
+  /** Keeps what the page is to answer until there is one: a click that is not the browser's as at a link, and a form that is not sent to an
+    * address.
+    */
+  private val hold: js.Function1[dom.Event, Unit] = event =>
+    if (!isMet && !isOver && container.contains(event.target.asInstanceOf[dom.Node]) && (event.defaultPrevented || !isInside(event.target, "a[href],form[action]", null))) {
+      if (event.`type` == "submit") event.preventDefault()
+      held.push(event)
+      want()
+    }
+
+  /** Tells the new page what it could not hear of, unless something else is there by now: a button may be that of another row. */
+  private def repeatHeld(): Unit = {
+    val same = held.asInstanceOf[js.Dynamic].filter(((event: dom.Event, i: Int) => looksOf(event) == looks(i)): js.Function2[dom.Event, Int, Boolean])
+    held.length = 0
+    each(same.asInstanceOf[js.Array[dom.Event]])(event => hand(event, knownAt(event), wasPrevented = false))
+  }
+
+  /** What the user saw where `event` was: its target, and each element around that which has others like it beside it, as a row has. All of
+    * it, if the page has lived: the new one may be in another state.
+    */
+  private def looksOf(event: dom.Event): String = {
+    var node  = event.target.asInstanceOf[dom.Element]
+    var found = if (document.contains(node)) contentOf(node) else ""
+    while (node != null) {
+      val around = node.asInstanceOf[js.Dynamic].parentElement.asInstanceOf[dom.Element]
+      if (if (node eq document.body) hasLived else around != null && hasLike(node, around)) found += contentOf(node)
+      node = around
+    }
+    found
+  }
+
+  private def hasLike(node: dom.Element, around: dom.Element): Boolean =
+    listed[dom.Element](around.children).asInstanceOf[js.Dynamic]
+      .some(((other: dom.Element) => (other ne node) && kindOf(other) == kindOf(node)): js.Function1[dom.Element, Boolean]).asInstanceOf[Boolean]
+
+  /** Rows have a class in common, if they have any, and those that are chosen another one after it. */
+  private def kindOf(node: dom.Element): String = node.nodeName + " " + node.asInstanceOf[js.Dynamic].classList.selectDynamic("0")
+
+  /** What tells an element from another one: its texts, what is said by attributes, and what is entered in it. The text in a `textarea` is
+    * the one that it had at first.
+    */
+  private def contentOf(node: dom.Element): String =
+    mapped(js.Array(node).concat(listed[dom.Element](node.querySelectorAll("*")))) { (one: js.Dynamic) =>
+      val texts = listed[dom.Node](one.childNodes).asInstanceOf[js.Dynamic]
+        .filter(((child: dom.Node) => child.nodeType == 3 && !strictEquals(one.nodeName, "TEXTAREA")): js.Function1[dom.Node, Boolean])
+      js.Array[js.Any](one.value, one.checked, one.href, one.src, one.title, one.ariaLabel, mapped(texts)((text: dom.Node) => text.nodeValue).join(""))
+    }.join()
 
   /** The browser is at another address of the page's, whose place is `y`, or not known. */
   private def moved(y: Double): Unit = {
@@ -155,15 +269,15 @@ final class RemoteClient(
     backTo = y
   }
 
-  private def here: String = {
-    val location = window.location
-    location.pathname + location.search + location.hash
-  }
+  private def address: String = window.location.pathname + window.location.search
+
+  private def here: String = address + window.location.hash
 
   // -------------------------------------------------------------------------------------------------- the connection
 
   private def come(): Unit =
     if (pipe == null && !isOver) {
+      isParked = false
       state("connecting")
       pipe = reach()
     }
@@ -182,8 +296,7 @@ final class RemoteClient(
         isUp = true
         isMet = false
         silence = 0
-        reachedAt = window.performance.now()
-        isUsed = false
+        reachedAt = now
         // Of the cookies those alone that lists of the page keep for the next visit.
         val cookies = document.cookie.asInstanceOf[js.Dynamic].`match`(new js.RegExp("ui-crawl-[^;]+", "g"))
         val message = js.Dynamic.literal(open = here)
@@ -208,15 +321,24 @@ final class RemoteClient(
           isUp = false
           isMet = false
           pipe = null
-          state("lost")
+          if (isParked) () // It has left by itself.
+          else if (code == Parked) park("parked")
+          // There is no room. The user can read on, and it is not to be tried with every move of theirs.
+          else if (code == Full && wake != null) {
+            held.length = 0
+            needsTouch = true
+            park(if (isWanted) "busy" else "parked")
+            isWanted = false
+          }
           // The page is this browser's no more, since the user has signed out or another one is there: what is shown now is
           // the document's to say.
-          if (code == Refused && token != "") window.location.reload()
+          else if (code == Refused && token != "") window.location.reload()
           else if (code == TooLong) {
             isOver = true
             token = ""
             state("over")
           } else {
+            state("lost")
             // Longer each time, and not for everybody at once after a restart of the server.
             val pause = Math.min(250 * Math.pow(2, losses), 15000) * (0.5 + Math.random())
             losses += 1
@@ -252,10 +374,18 @@ final class RemoteClient(
       silence += 1
       if (silence > 2) pipe.close()
       else {
-        write(js.Dynamic.literal(ping = 1))
-        if (isUsed && renewEvery > 0 && ways == way && window.performance.now() - reachedAt >= renewEvery) { val _ = reach() }
+        val message = js.Dynamic.literal(ping = 1)
+        // For how long nobody has used the page, or seen it: the server parks it when that is long enough, and nothing is on its way.
+        if (undone.length == 0 && !uploads.isSending) {
+          message.idle = secondsSince(usedAt)
+          if (isHidden) message.hidden = secondsSince(hiddenAt)
+        }
+        write(message)
+        if (usedAt > reachedAt && renewEvery > 0 && ways == way && now - reachedAt >= renewEvery) { val _ = reach() }
       }
     }
+
+  private def secondsSince(time: Double): Double = Math.floor((now - time) / 1000)
 
   /** A message that this program cannot follow would leave the page wrong for good: it asks for the whole page then. */
   private def receive(message: Message): Unit = {
@@ -279,6 +409,8 @@ final class RemoteClient(
       null
     }
     else if (isTrue(message.resumed)) {
+      // The page is told of it with its events.
+      held.length = 0
       finish(message.done.asInstanceOf[Int])
       welcome()
     } else if (isDefined(message.n)) {
@@ -299,10 +431,15 @@ final class RemoteClient(
       if (isDefined(message.token)) {
         welcome()
         repeatEdits()
+        repeatHeld()
         // Files that were chosen before the page was there to take them.
         each(controls())(control => if (isFile(control)) uploads.take(control))
-        // Where the lists of an earlier page are, or those of the server's first answer.
-        nodes.forEach((node, _) => tellPlace(node))
+        // Where the lists of an earlier page are, or those of the server's first answer. One that is new may be where Firefox has had its
+        // like before a reload, by the pixel: the page knows better which row that was.
+        nodes.forEach { (node, _) =>
+          if (isTrue(of(node).isMade) && hears(node, "scroll") && isMoved(node.asInstanceOf[dom.Element])) node.asInstanceOf[dom.Element].scrollTop = 0
+          else tellPlace(node)
+        }
       }
       restoreScroll()
     }
@@ -339,6 +476,7 @@ final class RemoteClient(
   private def welcome(): Unit = {
     losses = 0
     isMet = true
+    isWanted = false
     each(undone)(event => write(event))
     state("connected")
   }
@@ -396,16 +534,21 @@ final class RemoteClient(
   // What the user has typed, taken along to the new page of a server that knows nothing of it: by the names of the
   // controls, where a name says which one is meant.
   private var edits = new Native.Map[String, Edit]
+  // Whether there was a page before that one.
+  private var hasLived = false
 
   /** Takes over the document that the server rendered, or what is left of an earlier page: what is as the tree has it
     * stays, with its focus; the rest is made.
     */
   private def begin(tree: js.Array[js.Any]): Unit = {
+    hasLived = last > 0
+    looks = mapped(held)((event: dom.Event) => looksOf(event))
     edits = new Native.Map[String, Edit]
     each(controls()) { control =>
       val name = nameOf(control)
       // What was entered in an island before there was a page is no change to what the page has for it.
       val isEntered = isTrue(of(control).edited) && !(isIsland(control) && last == 0)
+      if (edits.has(name) && (isEntered || edits.get(name) != null)) forgetHeld()
       edits.set(name, if (!edits.has(name) && isEntered) new Edit(valueOf(control), selection(control)) else null)
     }
     runs.forEach((run, _) => run.event = null)
@@ -415,6 +558,7 @@ final class RemoteClient(
       of(node).told = js.undefined
       of(node).rules = js.undefined
       of(node).place = js.undefined
+      of(node).isMade = js.undefined
       of(node).watching = js.undefined
     }
     nodes = new Native.Map[Int, dom.Node]
@@ -562,6 +706,7 @@ final class RemoteClient(
         val part    = json.asInstanceOf[js.Array[js.Any]]
         val element = document.createElement(part(0).asInstanceOf[String])
         number(element)
+        of(element).isMade = true
         setAttributes(element, dictionary[String](part, 1))
         if (part.length > 2 && !strictEquals(part(2), 0)) each(part(2).asInstanceOf[js.Array[js.Any]])(child => element.appendChild(make(child)))
         setStyles(element, dictionary[String](part, 3))
@@ -823,12 +968,19 @@ final class RemoteClient(
       (if (form == null) "" else form.id + " " + form.getAttribute("name"))
   }
 
+  /** The new page does not get all that the user has entered, who would not do with the rest what they did, such as to save it. */
+  private def forgetHeld(): Unit = held.length = 0
+
   /** What the user typed into the page before the server knew it, or into the one that is lost: typed again. */
   private def repeatEdits(): Unit = {
     val found = new Native.Map[String, dom.Element]
     each(controls()) { control =>
       val name = nameOf(control)
       found.set(name, if (found.has(name)) null else control)
+    }
+    edits.forEach { (edit, name) =>
+      val control = orNull(found.get(name))
+      if (edit != null && (control == null || isForUser(control))) forgetHeld()
     }
     found.forEach { (control, name) =>
       val edit = orNull(edits.get(name))
@@ -896,21 +1048,26 @@ final class RemoteClient(
   private def hears(node: dom.Node, kind: String): Boolean =
     rulesOf(node).asInstanceOf[js.Dynamic].some(((rule: Rule) => strictEquals(rule(0), kind)): js.Function1[Rule, Boolean]).asInstanceOf[Boolean]
 
-  private val hear: js.Function1[dom.Event, Unit] = event => {
+  /** The innermost node that the server knows where `event` was. */
+  private def knownAt(event: dom.Event): dom.Node = {
     var node: dom.Node = event.target match {
       case node: dom.Node => node
       case _              => null
     }
-    // The innermost node that the server knows.
     while (node != null && !isNumbered(node)) node = node.parentNode
+    node
+  }
+
+  private val hear: js.Function1[dom.Event, Unit] = event => {
+    val node = knownAt(event)
     // What happens in an island is its program's first, which may keep it for itself. The rest comes to the island's element.
-    if (node == null || isFrom(event, node)) hand(event, node)
+    if (node == null || isFrom(event, node)) hand(event, node, event.defaultPrevented)
     else if (event.bubbles || (event.target eq node)) node.addEventListener(event.`type`, hearIsland)
   }
 
   private val hearIsland: js.Function1[dom.Event, Unit] = event => {
     val island = event.currentTarget.asInstanceOf[dom.Node]
-    if (!isFrom(event, island) && isNumbered(island)) hand(event, island)
+    if (!isFrom(event, island) && isNumbered(island)) hand(event, island, event.defaultPrevented)
   }
 
   /** Whether nothing in `node` is where it happened, be it in a shadow tree. */
@@ -920,14 +1077,14 @@ final class RemoteClient(
   /** Does what the rules of the listeners say, from `target` out, the innermost node that the server knows, and tells the server if one
     * of them wants the event. It hands the event to its handlers by the same rules (`EventRule.at`).
     */
-  private def hand(event: dom.Event, target: dom.Node): Unit = {
+  private def hand(event: dom.Event, target: dom.Node, wasPrevented: Boolean): Unit = {
     val source      = event.asInstanceOf[js.Dynamic]
     var node        = target
     val isAt        = event.target eq window
     // How soon it is to be told: the soonest that one of the listeners wants, `Never` if none does.
     var pace        = Never
     var isStopped   = false
-    var isPrevented = event.defaultPrevented
+    var isPrevented = wasPrevented
     // What the server cannot know of the listeners that do not get it, and those that get no other one until it has answered.
     val refused     = js.Array[js.Any]()
     val once        = js.Array[String]()
@@ -986,6 +1143,7 @@ final class RemoteClient(
       if (!isMoved(target.asInstanceOf[dom.Element])) pace = Never
     }
     if (pace != Never) {
+      if (isParked) want()
       val number  = if (target == null) 0 else numberOf(target)
       val message = details(event)
       message.on = number
@@ -1266,6 +1424,8 @@ object RemoteClient {
     var said: js.UndefOr[String]
     // Where the server knows it to be scrolled to; at the start where it is not.
     var place: js.UndefOr[js.Array[Double]]
+    // Whether this program has made it, and not the server's first answer.
+    var isMade: js.UndefOr[Boolean]
   }
 
   /** Events of one kind at one place: the newest if that is not told yet, the last that was, and the timer until whose end none is. */
@@ -1293,6 +1453,18 @@ object RemoteClient {
 
   /** A WebSocket's code for one that the server does not want. */
   final val Refused = 1008
+
+  /** The server has no room for a page now. */
+  private final val Full = 1013
+
+  /** The server parks a page that nobody uses. */
+  private final val Parked = 4001
+
+  /** Of the documents that wait for more than a sign of their user. */
+  private final val OnTouch = "touch"
+
+  /** Where the rows of a list are scrolled. */
+  private final val Lists = ".ui-virtual-list-viewport,.ui-data-grid-viewport,.ui-table-viewport"
 
   /** A WebSocket's code for more than the server takes. */
   private final val TooLong = 1009

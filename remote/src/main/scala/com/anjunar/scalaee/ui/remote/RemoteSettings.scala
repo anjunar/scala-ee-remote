@@ -27,12 +27,17 @@ final class RemoteSettings private (
     /** How many characters the long texts may have altogether that the user of a page has in its fields. A browser that tells more has no page
       * any more, and shows what there was.
       */
-    val longestText: Int
+    val longestText: Int,
+    /** How long a page goes on that nobody uses, by its caller. */
+    val parking: Any => RemoteParking
 ) {
   def withKeepFor(value: FiniteDuration): RemoteSettings = copy(keepFor = value)
   def withMaxPages(value: Int): RemoteSettings           = copy(maxPages = value)
   def withLoadFor(value: FiniteDuration): RemoteSettings = copy(loadFor = value)
   def withLongestText(characters: Int): RemoteSettings   = copy(longestText = characters)
+
+  /** `whose` answers how long the pages of a caller go on that nobody uses: `_ => RemoteParking.never`, or something else for some. */
+  def withParking(whose: Any => RemoteParking): RemoteSettings = copy(parking = whose)
 
   /** `make` answers a new environment for each page, as `UiServer.environment` does. */
   def withEnvironment(make: String => UiEnvironment): RemoteSettings = copy(environment = make)
@@ -54,13 +59,14 @@ final class RemoteSettings private (
       scope: (String, Session) => RemoteScope = scope,
       files: String = files,
       states: Option[RemoteStates] = states,
-      longestText: Int = longestText
-  ): RemoteSettings = new RemoteSettings(keepFor, maxPages, loadFor, environment, scope, files, states, longestText)
+      longestText: Int = longestText,
+      parking: Any => RemoteParking = parking
+  ): RemoteSettings = new RemoteSettings(keepFor, maxPages, loadFor, environment, scope, files, states, longestText, parking)
 }
 
 object RemoteSettings {
 
-  /** Kept for 30 seconds, 10,000 pages at once, 5 seconds to load, 4 million characters. */
+  /** Kept for 30 seconds, 10,000 pages at once, 5 seconds to load, 4 million characters, parked by its caller. */
   val default: RemoteSettings =
-    new RemoteSettings(30.seconds, 10_000, 5.seconds, _ => UiServer.environment(), (_, _) => RemoteScope.none, "", None, 4 * 1024 * 1024)
+    new RemoteSettings(30.seconds, 10_000, 5.seconds, _ => UiServer.environment(), (_, _) => RemoteScope.none, "", None, 4 * 1024 * 1024, RemoteParking.byCaller)
 }

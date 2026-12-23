@@ -9,8 +9,10 @@ import scala.scalajs.js
   * field tells it by an event.
   */
 private[client] final class Uploads {
-  private val waiting   = js.Array[js.Function0[Unit]]()
-  private var isSending = false
+  private val waiting = js.Array[js.Function0[Unit]]()
+
+  /** Whether a file is on its way. */
+  var isSending = false
 
   /** Takes the files out of `element`, if it is such a field. */
   def take(element: dom.Element): Unit =

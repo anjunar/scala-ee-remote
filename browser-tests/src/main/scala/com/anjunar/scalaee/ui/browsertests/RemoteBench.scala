@@ -74,14 +74,14 @@ final class RemoteBench(make: RemoteVisit => AbstractComponent) {
     else later { isOver = true; ended(CloseCodes.ClosedAbnormally.code) }
     new Pipe {
       def send(text: String): Unit = { told.push(text); toServer.later(latency)(if (here.isOpen) endpoint.message(text, here)) }
-      def close(): Unit            = here.close()
+      def close(): Unit            = toServer.later(latency)(here.close())
     }
   }
 
-  /** Shows the page in `container`, which is this document or an element of it. */
-  def start(container: dom.Node, delay: Double): Unit = {
+  /** Shows the page in `container`, which is this document or an element of it, once its user has done what `wake` says. */
+  def start(container: dom.Node, delay: Double, wake: String = null): Unit = {
     latency = delay
-    new RemoteClient(dom.document, container, (opened, received, ended) => connect(opened, received, ended)).start()
+    new RemoteClient(dom.document, container, (opened, received, ended) => connect(opened, received, ended), wake).start()
   }
 
   /** Cuts the connection, and with `reachable = false` keeps it cut until [[reach]]. */
@@ -97,6 +97,9 @@ final class RemoteBench(make: RemoteVisit => AbstractComponent) {
     ui = new RemoteUi(make)
     old.close()
   }
+
+  /** The server takes no more pages until it is started anew. */
+  def shut(): Unit = ui.close()
 
   def pages: Int = ui.size
 }

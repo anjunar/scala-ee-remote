@@ -15,7 +15,8 @@ window.listFixtures = listFixtures;
 // with a connection in memory between them that begins `delay` milliseconds long.
 const remoteBoot = `import { remoteFixtures } from '/main.js';
 window.remoteFixtures = remoteFixtures;
-if (!new URLSearchParams(location.search).has('wait')) remoteFixtures.start(0);
+const asked = new URLSearchParams(location.search);
+if (!asked.has('wait')) remoteFixtures.start(0, asked.get('wake'));
 `;
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, 'http://127.0.0.1').pathname;
