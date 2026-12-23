@@ -79,7 +79,10 @@ private[remote] object RemoteWord {
   /** Another connection shows the page now. */
   final val Elsewhere = "elsewhere"
 
-  /** There are too many pages, or this one became too large. */
+  /** The server has as many pages as it can. The browser may try it again, when its user wants something. */
+  final val Busy = "busy"
+
+  /** The user has too many pages, or this one became too large. */
   final val Limit = "limit"
 
   /** The browser has more to say at once than the application takes. */
@@ -93,6 +96,11 @@ private[remote] object RemoteWord {
 
   /** The browser sent what no player sends. */
   final val Protocol = "protocol"
+
+  // When the page comes alive whose document has this in its start (`Waking`). Without it that is at once.
+  final val OnSign  = "sign"
+  final val OnTouch = "touch"
+  final val Never   = "never"
 
   /** Whether this is one of the page's own messages. */
   def isPage(message: String): Boolean = message.startsWith("[")

@@ -42,7 +42,8 @@ final class Visitor(server: String) {
   /** What the document at `path` tells the player. */
   def start(path: String): Visitor.Start = {
     val json = """data-remote="([^"]*)"""".r.findFirstMatchIn(get(path).body).get.group(1).replace("&quot;", "\"").replace("&amp;", "&")
-    Visitor.read(json)
+    // One that waits for its user asks for a ticket when they are there.
+    Visitor.read(if (json.contains("\"ticket\":")) json else get(""""again":"([^"]*)"""".r.findFirstMatchIn(json).get.group(1)).body)
   }
 
   def connect(socket: String, headers: (String, String)*): Line = new Line(socket, headers)

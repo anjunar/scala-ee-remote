@@ -15,9 +15,11 @@ import scala.scalajs.js
   * what the browser has kept of it. What was shown stays until the new page can take its place (6.7).
   *
   * If the server has written the page's document into `host`, that is what is shown, until the page takes it over (6.8).
+  * That may be at once or when the server says, with the first sign of the user or when they touch something (4.6). When
+  * the server cannot take another page, the document stays, to be read, and tries it again.
   *
   * On `host` the attribute `data-remote-state` says how it stands: `connecting`, `connected`, `lost` while it tries to
-  * come back, `parked` when the server has let it go until the user is back, `over` when it does not try any more.
+  * come back, `parked` when the server has nothing of it until the user is there, `over` when it does not try any more.
   */
 final class RemoteClient private (host: dom.Element, again: String, around: Place, document: RemoteClient.Start | Null) {
   import RemoteClient.*
@@ -43,7 +45,7 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
   // The page's document, while the page is not there yet.
   private var served: Served | Null = {
     val written = if (document == null) null else Served.in(host)
-    if (written == null) null else new Served(written, document.nn.length, document.nn.language, () => ())
+    if (written == null) null else new Served(written, document.nn.length, document.nn.language, () => touch())
   }
 
   private var place  = if (served == null) host.appendChild(dom.document.createElement("div")).asInstanceOf[dom.Element] else served.nn.place
@@ -55,6 +57,11 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
   private var left                       = stored(storage)
   private var isLost                     = false // it was of no use
   private var isParked                   = false
+  private val wakes                      = if (document == null) RemoteWord.OnSign else document.wake.getOrElse(RemoteWord.OnSign) // what wakes a document
+  private var isWoken                    = false // and has not been there yet
+  private var isTouched                  = false // since it is parked, the user wants something of the page
+  private var refusedAt                  = 0.0
+  private var pointer                    = -1.0 // where it was seen first
   private var before: Shown | Null       = null  // what the user sees until the page that is built again is there
   private var handover: Handover | Null  = null  // what of it has no place yet
   private var handoverUntil              = 0.0
@@ -69,13 +76,13 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
   listeners.add(dom.window, "online offline")(_ => if (!isParked) wake())
   listeners.add(dom.document, "visibilitychange") { _ =>
     if (isWelcome) say(if (dom.document.hidden) RemoteWord.Hidden else RemoteWord.Visible)
-    if (!dom.document.hidden) wake()
+    if (!dom.document.hidden) comeBack()
   }
-  // Somebody is back who had not hidden the page.
-  listeners.add(dom.window, "focus pointermove wheel touchstart pointerdown keydown")(_ => if (isParked && !dom.document.hidden) wake())
+  // Somebody is back who had not hidden the page, or is there at last.
+  listeners.add(dom.window, "focus pointermove wheel touchstart pointerdown keydown")(event => if (isParked && !dom.document.hidden && isSign(event)) wake())
   listeners.add(dom.window, "wheel touchstart pointerdown keydown")(_ => if (handover != null) handover.nn.forgetScrolling())
   listeners.add(dom.window, "pagehide")(event => leave(event.asInstanceOf[js.Dynamic].persisted.asInstanceOf[Boolean]))
-  listeners.add(dom.window, "pageshow")(event => if (event.asInstanceOf[js.Dynamic].persisted.asInstanceOf[Boolean]) wake())
+  listeners.add(dom.window, "pageshow")(event => if (event.asInstanceOf[js.Dynamic].persisted.asInstanceOf[Boolean]) comeBack())
   listeners.add(host, "pointerdown keydown input")(_ => use())
   private val ticking = dom.window.setInterval(() => if (isWelcome) probe(), PingEvery)
 
@@ -96,9 +103,57 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
   // --- the connection ---------------------------------------------------------------------------------------------------
 
   private def begin(first: Start | Null): Unit = {
-    state("connecting")
     if (first != null) take(first)
-    connect()
+    // The document is all there, and the user goes on where they were in it.
+    if (served != null) around.shown(isThere = true)
+    val isAsleep = first != null && first.wake.isDefined
+    // It has come without a ticket.
+    if (isAsleep) start = null
+    // Who has entered something here before finds it at once.
+    if (isAsleep && (left.isEmpty || wakes == RemoteWord.Never)) {
+      isParked = true
+      state("parked")
+    } else {
+      state("connecting")
+      connect()
+    }
+  }
+
+  /** Whether this says that a human is there who is worth another try. */
+  private def isSign(event: dom.Event): Boolean = {
+    val kind     = event.`type`
+    val isRested = js.Date.now() - refusedAt >= RefusedFor
+    if (served == null) {
+      if (kind == "pointerdown" || kind == "touchstart" || kind == "keydown") isTouched = true
+      isTouched || isRested
+    } else if (wakes != RemoteWord.OnSign || !isRested || kind == "focus") false
+    else kind != "pointermove" || {
+      // A browser says it as well when the page has come under a pointer that lies still.
+      val place  = event.asInstanceOf[dom.MouseEvent].screenX * 100000 + event.asInstanceOf[dom.MouseEvent].screenY
+      val isMove = pointer >= 0 && place != pointer
+      pointer = place
+      isMove
+    }
+  }
+
+  /** The user is about to do something in the document that the page has to answer, or has done it. */
+  private def touch(): Unit = {
+    isTouched = true
+    if (isParked) if (wakes == RemoteWord.Never) refuse(RemoteWord.Busy) else wake()
+  }
+
+  /** The browser shows the page again. */
+  private def comeBack(): Unit = if (!isParked || served == null || wakes == RemoteWord.OnSign) wake()
+
+  /** The server takes no other page now. What is shown can be read on, and whoever wants more hears why there is no more. */
+  private def refuse(reason: String): Unit = {
+    hangUp()
+    isParked = true
+    refusedAt = js.Date.now()
+    state("parked")
+    if (served != null) served.nn.forget()
+    if (isTouched) notice.show(text(reason), null, FailureShown)
+    isTouched = false
   }
 
   private def take(next: Start): Unit = {
@@ -216,6 +271,7 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
       failures = 0
       if (isParked) state("connecting")
       isParked = false
+      isWoken = true
       connect()
     } else if (isWelcome) probe()
   }
@@ -285,6 +341,8 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
       openedAt = js.Date.now()
     }
     page = name
+    isWoken = false
+    isTouched = false
     failures = 0
     dom.window.clearTimeout(telling)
     telling = 0
@@ -406,7 +464,8 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
       view.suspend()
       isParked = true
       state("parked")
-    case other => end(other)
+    case RemoteWord.Busy | RemoteWord.Limit if served != null || isWoken => refuse(reason)
+    case other                                                           => end(other)
   }
 
   /** The end of the page here: what it shows stays, to be read and copied, and does nothing any more. */
@@ -428,7 +487,7 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
     state("over")
     host.setAttribute("data-remote-reason", reason)
     val about = reason match {
-      case RemoteWord.Login | RemoteWord.Limit | RemoteWord.Large | RemoteWord.Broken => reason
+      case RemoteWord.Login | RemoteWord.Limit | RemoteWord.Busy | RemoteWord.Large | RemoteWord.Broken => reason
       case RemoteWord.Protocol                                                        => "broken"
       case _                                                                          => "gone"
     }
@@ -534,6 +593,7 @@ object RemoteClient {
     val length: Int
     val title: js.UndefOr[String]
     val attributes: js.UndefOr[String]
+    val wake: js.UndefOr[String] // when the page comes alive, if that is not at once; then there is no ticket
   }
 
   private val Version = s"${RemoteVersion.Connection}.${LivePageView.Version}"
@@ -546,6 +606,9 @@ object RemoteClient {
   private final val RetryAtMost  = 10000.0
   private final val FailureShown = 8000
   private final val EntriesShown = 20000
+
+  /** After the server has taken no other page a mere sign of the user does not ask again for so long. */
+  private final val RefusedFor = 15000.0
 
   /** How long the new display may take until everything has its place in it. */
   private final val SwapWithin  = 700.0

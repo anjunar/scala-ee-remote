@@ -1,10 +1,12 @@
 package com.anjunar.scalaee.remote.internal
 
-import com.anjunar.scalaee.remote.{RemoteDocument, RemotePages}
+import com.anjunar.scalaee.remote.{RemoteDocument, RemotePages, Waking}
 import com.anjunar.scalaee.remote.internal.Markup.escape
 import com.anjunar.scalaee.servlet.http.{HttpServlet, HttpServletRequest, HttpServletResponse}
 import com.anjunar.scalaee.ui.document.DocumentRender
 import com.anjunar.scalaee.ui.remote.LivePage
+
+import scala.concurrent.duration.Duration
 
 /** Answers every address of an application with its document (docs/ARCHITECTURE.md 4.3): the page as HTML, with the status
   * that it says, and the player, which gives it life.
@@ -38,7 +40,8 @@ private[remote] final class DocumentServlet(pages: RemotePages) extends HttpServ
       .mkString("\n")
 
     val attributes = page.fold(Nil)(_.attributes)
-    val start      = pages.start(request, owner, (Seq("language" -> language) ++ page.map("length" -> _.length) ++
+    val waking     = page.fold(Waking.AtOnce)(_.seen.waking)
+    val start      = pages.start(request, owner, waking, (Seq("language" -> language) ++ page.map("length" -> _.length) ++
       Option.when(title != settings.title)("title" -> settings.title) ++ Option.when(attributes.nonEmpty)("attributes" -> attributes.map(_._1).mkString(" ")))*)
     val shown = page.fold("")(written => s"<div data-remote-served>${written.html}</div>")
     // Who has no scripts can read the page. It says so only where there is something to do in it.
@@ -52,9 +55,13 @@ private[remote] final class DocumentServlet(pages: RemotePages) extends HttpServ
     response.status = status
     if (status == HttpServletResponse.SC_SERVICE_UNAVAILABLE) response.setHeader("Retry-After", "60")
     response.contentType = "text/html; charset=UTF-8"
-    // It has a ticket of this user's. A browser may keep it to go back to, and asks before it shows it again.
-    response.setHeader("Cache-Control", "private, no-cache")
-    response.setHeader("Vary", "Accept-Language, Cookie")
+    // One with a ticket or for somebody is theirs. A browser may keep it to go back to, and asks before it shows it again.
+    // What a crawler gets is for crawlers.
+    val isForAll = settings.cacheFor > Duration.Zero && status == HttpServletResponse.SC_OK && owner.user.isEmpty && request.getSession(false).isEmpty &&
+      (waking == Waking.OnSign || waking == Waking.OnTouch)
+    response.setHeader("Cache-Control", if (isForAll) s"public, max-age=${settings.cacheFor.toSeconds}" else "private, no-cache")
+    // A page may look different on a telephone.
+    response.setHeader("Vary", if (isForAll) "Accept-Language, Cookie, User-Agent" else "Accept-Language, Cookie")
     response.setHeader("X-Content-Type-Options", "nosniff")
     if (policy.nonEmpty) response.setHeader("Content-Security-Policy", if (styles.isEmpty) policy else ContentPolicy.withStyle(policy, styles))
     response.writer.write(settings.document(new RemoteDocument(

@@ -16,6 +16,8 @@ final case class RemoteTexts(
     login: String,
     /** When too many pages are open. */
     limit: String,
+    /** When the server has as many pages as it can, and this one stays a document. */
+    busy: String,
     /** When a text that the user has entered is longer than the application takes. */
     large: String,
     /** The button that loads the page again. */
@@ -37,6 +39,7 @@ object RemoteTexts {
     broken = "This page cannot go on. Please load it again.",
     login = "You are no longer signed in.",
     limit = "Too many pages are open. Please close one and load this page again.",
+    busy = "There is a lot going on here right now. You can read on. Please try again in a moment.",
     large = "A text on this page is too long to be sent. Copy what you still need, and load the page again.",
     reload = "Load again",
     lostEntries = "Not everything you had entered and not saved could be restored. Please check.",
@@ -51,6 +54,7 @@ object RemoteTexts {
     broken = "Diese Seite kann nicht weiterlaufen. Bitte laden Sie sie neu.",
     login = "Sie sind nicht mehr angemeldet.",
     limit = "Es sind zu viele Seiten offen. Bitte schließen Sie eine und laden Sie diese Seite neu.",
+    busy = "Hier ist gerade viel los. Sie können weiterlesen. Bitte versuchen Sie es gleich noch einmal.",
     large = "Ein Text auf dieser Seite ist zu lang und kann nicht gesendet werden. Kopieren Sie, was Sie noch brauchen, und laden Sie die Seite neu.",
     reload = "Neu laden",
     lostEntries = "Nicht alles, was Sie eingegeben und nicht gespeichert hatten, konnte wiederhergestellt werden. Bitte prüfen Sie es.",

@@ -4,7 +4,7 @@ import com.anjunar.scalaee.cdi.se.SeContainerInitializer
 import com.anjunar.scalaee.http.HttpServer
 import com.anjunar.scalaee.remote.cdi.RemoteCdi
 import com.anjunar.scalaee.remote.ember.EmberInput
-import com.anjunar.scalaee.remote.{Remote, RemotePages, RemoteSettings}
+import com.anjunar.scalaee.remote.{Remote, RemotePages, RemoteSettings, Waking}
 import com.anjunar.scalaee.servlet.{Authentication, DispatcherType, FilterChain}
 import com.anjunar.scalaee.servlet.cdi.ServletCdi
 import com.anjunar.scalaee.servlet.container.{DeploymentManager, Servlets}
@@ -16,8 +16,9 @@ import scala.concurrent.duration.*
 import scala.concurrent.{Await, Future}
 import scala.jdk.CollectionConverters.*
 
-/** The server of the tests, with five applications: `/shop`, a whole one with CDI, `/open`, for everybody, `/brief`, which waits for nobody long, `/resting`, whose users have to do something, and `/`, for who is
-  * signed in. A `GET` of `/login?user=ada` signs in, `/logout` ends the session. `/client` is a page
+/** The server of the tests, with its applications: `/shop`, a whole one with CDI, `/open`, for everybody, `/brief`, which
+  * waits for nobody long, `/resting`, whose users have to do something, `/asleep`, whose pages wait for their user, `/full`,
+  * which has room for one page, and `/`, for who is signed in. The pages of the others come alive at once. A `GET` of `/login?user=ada` signs in, `/logout` ends the session. `/client` is a page
   * that runs in the browser and shows one of the server's; `/shell` is one with a router, and a part of its addresses is
   * the server's. The program of both is the file `client`.
   */
@@ -106,6 +107,14 @@ final class TestServer(
 
   Remote.install(info, TestServer.settings("resting").setPath("/resting").setAnonymous(true).setSecret(TestServer.Secret).setIdleFor(2.seconds).setFormMapper(TestForms.mapper).addIslands(TestIslands.code))(TestPages.of)
 
+  // `wake=touch` in the address is for a page that waits until it is touched, `wake=never` for one that does not come alive.
+  val asleep: RemotePages =
+    Remote.install(info, TestServer.sleeping("asleep").setIdleForAnonymous(2.seconds).setCacheFor(1.minute).setWaking { page =>
+      if (page.address.contains("wake=touch")) Waking.OnTouch else if (page.address.contains("wake=never")) Waking.Never else Waking.byVisitor(page)
+    }.addIslands(TestIslands.code))(TestPages.of)
+
+  val full: RemotePages = Remote.install(info, TestServer.sleeping("full").setMaxPages(1))(TestPages.of)
+
   val shop: RemotePages =
     Remote.install(info, RemoteSettings().setName("shop").setPath(Shop.Home).setSecret(TestServer.Secret).setScopes(RemoteCdi(TestServer.container)))(Shop.of(TestServer.container))
 
@@ -149,7 +158,10 @@ object TestServer {
     s"${memory.getHeapMemoryUsage.getUsed} ${system.getProcessCpuTime / 1000000} $pauses ${ManagementFactory.getThreadMXBean.getThreadCount}"
   }
 
-  private def settings(name: String): RemoteSettings = RemoteSettings().setName(name).addStyles(Styles)
+  private def settings(name: String): RemoteSettings = RemoteSettings().setName(name).addStyles(Styles).setWaking(_ => Waking.AtOnce)
+
+  private def sleeping(name: String): RemoteSettings =
+    settings(name).setPath(s"/$name").setAnonymous(true).setSecret(Secret).setWaking(Waking.byVisitor).setFormMapper(TestForms.mapper)
 
   private[tests] val container = SeContainerInitializer().initialize()
 

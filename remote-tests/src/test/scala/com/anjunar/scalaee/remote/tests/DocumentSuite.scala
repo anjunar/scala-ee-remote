@@ -2,7 +2,7 @@ package com.anjunar.scalaee.remote.tests
 
 import com.anjunar.scalaee.remote.internal.ContentPolicy
 import com.anjunar.scalaee.remote.testkit.RemoteTestKit
-import com.anjunar.scalaee.remote.{Remote, RemoteSettings}
+import com.anjunar.scalaee.remote.{Remote, RemoteSettings, Waking}
 import com.anjunar.scalaee.ui.browser.Rendering
 import munit.FunSuite
 
@@ -121,6 +121,66 @@ class DocumentSuite extends FunSuite {
     // Whoever shows nothing yet gets what there is.
     val other = visitor.open("/open/loading?millis=300").expect("[")
     assert(other.contains("Nothing yet"), other)
+  }
+
+  // --- when it comes alive ----------------------------------------------------------------------------------------------
+
+  private def wake(document: HttpResponse[String]): String = """&quot;wake&quot;:&quot;(\w+)""".r.findFirstMatchIn(document.body).fold("")(_.group(1))
+
+  test("a page waits for its user in the document, without a ticket, and a crawler's for nobody") {
+    val document = get("/asleep/desk")
+    assertEquals(wake(document), "sign")
+    assert(!document.body.contains("ticket"), document.body)
+    assertEquals(wake(get("/asleep/desk", "User-Agent" -> "Mozilla/5.0 (compatible; Googlebot/2.1)")), "never")
+    assertEquals(wake(get("/asleep/desk?wake=touch")), "touch")
+    val visitor = new Visitor(server.address)
+    val _       = visitor.get("/login?user=ada")
+    val hers    = visitor.get("/shop")
+    assertEquals(wake(hers), "")
+    contains(hers.body, "&quot;ticket&quot;")
+  }
+
+  test("a page that has to go on without its user begins without them") {
+    val document = get("/asleep/kept")
+    assertEquals(wake(document), "")
+    contains(document.body, "&quot;ticket&quot;")
+  }
+
+  test("a cache may keep what is nobody's") {
+    val document = get("/asleep/desk")
+    assertEquals(document.headers.firstValue("Cache-Control").get, "public, max-age=60")
+    contains(document.headers.firstValue("Vary").get, "Cookie")
+    val visitor = new Visitor(server.address)
+    val _       = visitor.get("/login?user=ada")
+    for (other <- Seq(get("/asleep/kept"), get("/asleep/routes/nowhere"), get("/asleep/desk", "User-Agent" -> "a bot"), visitor.get("/asleep/desk"), get("/full/desk")))
+      assertEquals(other.headers.firstValue("Cache-Control").get, "private, no-cache", s"${other.uri}")
+  }
+
+  test("the more pages there are, the more they want to be asked, and one too many reads on") {
+    val crowd = new TestServer(0, _.setWaking(Waking.byVisitor).setMaxPages(5))
+    try {
+      val visitor = new Visitor(crowd.address)
+      def open(): Visitor#Line = visitor.open("/open", Visitor.read(visitor.get("/_remote/open/start").body))
+      val lines = (1 to 4).map { number =>
+        assertEquals(wake(visitor.get("/open")), "sign", s"$number")
+        open()
+      }
+      assertEquals(wake(visitor.get("/open")), "touch")
+      val last = open()
+      assertEquals(wake(visitor.get("/open/kept")), "touch")
+      val start = Visitor.read(visitor.get("/_remote/open/start").body)
+      val more  = visitor.connect(start.socket)
+      more.hello(start.ticket, "/open")
+      assertEquals(more.reason(), "busy")
+      (last +: lines).foreach(_.say("bye"))
+    } finally crowd.stop()
+  }
+
+  test("the page of somebody who is not signed in is parked earlier") {
+    val visitor = new Visitor(server.address)
+    val line    = visitor.open("/asleep/desk", Visitor.read(visitor.get("/_remote/asleep/start").body))
+    line.expectBatch("add")
+    assertEquals(line.reason(), "parked")
   }
 
   test("a test sees the document of the page it opens") {

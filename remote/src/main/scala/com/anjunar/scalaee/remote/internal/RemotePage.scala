@@ -39,6 +39,8 @@ private[remote] final class RemotePage(
   @volatile private var awaySince             = 0L
   private var isReported                      = false // the watcher's
   private var toldFailure                     = 0L
+  private val hiddenFor                       = if (owner.user.isEmpty) settings.hiddenFor.min(settings.hiddenForAnonymous) else settings.hiddenFor
+  private val idleFor                         = if (owner.user.isEmpty) settings.idleFor.min(settings.idleForAnonymous) else settings.idleFor
   @volatile private var hiddenSince           = if (before.isHidden) System.nanoTime() else 0L
   @volatile private var usedAt                = System.nanoTime()
   private val keptOpen                        = new AtomicInteger
@@ -276,7 +278,7 @@ private[remote] final class RemotePage(
     if (!isSignedIn) end(RemoteWord.Login)
     files.look(now)
     val hidden = hiddenSince
-    if ((hidden != 0 && now - hidden > settings.hiddenFor.toNanos || now - usedAt > settings.idleFor.toNanos) && away == 0 && canPark) park()
+    if ((hidden != 0 && now - hidden > hiddenFor.toNanos || now - usedAt > idleFor.toNanos) && away == 0 && canPark) park()
     if (busy == 0 || now - busy < settings.busyWarning.toNanos) isReported = false
     else if (!isReported) {
       isReported = true

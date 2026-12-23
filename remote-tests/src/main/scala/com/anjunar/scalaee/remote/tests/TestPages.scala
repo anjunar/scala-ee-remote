@@ -1,7 +1,7 @@
 package com.anjunar.scalaee.remote.tests
 
 import com.anjunar.scalaee.property.{ListProperty, Property}
-import com.anjunar.scalaee.remote.PageRequest
+import com.anjunar.scalaee.remote.{PageRequest, Remote}
 import com.anjunar.scalaee.ui.browser.EventRule
 import com.anjunar.scalaee.ui.component.AbstractComponent
 import com.anjunar.scalaee.ui.component.AbstractComponent.own
@@ -56,11 +56,11 @@ object TestPages {
       case "tables" | "rows" | "grown" | "boxed" | "list" | "windows" | "editors" => TestTables.of(kind)
       case "broken" => throw new IllegalStateException("expected: a page that cannot be built")
       case "large"  => new Tag("main")({ (1 to 200).foreach(number => tag("p") { text(s"$number") {} }) })
-      case _        => new Tag("main")(everything(page))
+      case _        => new Tag("main")(everything(page, kind))
     }
   }
 
-  private def everything(page: PageRequest)(using Tag): Unit = {
+  private def everything(page: PageRequest, kind: String)(using Tag): Unit = {
     val alive = living(page.http.localPort)
     alive.incrementAndGet()
     own(com.anjunar.scalaee.property.Subscription.onClose { val _ = alive.decrementAndGet() })
@@ -94,6 +94,7 @@ object TestPages {
     }
 
     tag("ul", "rows") { foreach(rows)(row => tag("li") { text(row) {} }) }
+    if (kind == "kept") Remote.keepOpen()
     // A page that changes without its user.
     if (page.address.contains("ticking"))
       own(summon[Tag].environment.dispatcher.interval(100.millis)(count.set(count.get + 1)))

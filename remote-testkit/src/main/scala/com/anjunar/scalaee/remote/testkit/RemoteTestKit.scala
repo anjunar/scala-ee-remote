@@ -113,7 +113,8 @@ final class TestBrowser private[testkit] (private[testkit] val site: TestSite, p
     if (start.isEmpty)
       throw new AssertionError(s"There is no remote page at $at: the server answers ${response.status}, ${response.text.take(500)}")
     val page = new TestPage(this, TestBrowser.application(start.get), at, endsSite, Some(response))
-    page.begin(start.get)
+    // One that waits for its user comes alive here at once, as with the first sign of one.
+    page.begin(if (start.get.contains("\"ticket\":")) start.get else this.start(TestBrowser.application(start.get)))
     page
   }
 

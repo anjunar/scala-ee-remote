@@ -44,6 +44,21 @@ final class RemoteSettings {
   /** How long a document waits for what its page loads. After that it goes out as it is, with the status 503. */
   var documentWithin: FiniteDuration = 5.seconds
 
+  /** When the page comes alive whose document a browser shows (`htmlFirst`). `Waking.byVisitor` is what holds if nobody says
+    * otherwise: at once for who is signed in, and for everybody else with the first sign that somebody is there. A page
+    * that is mostly read, a manual for one, can wait until somebody touches what it listens to:
+    * `setWaking(page => if (page.address.startsWith("/docs")) Waking.OnTouch else Waking.byVisitor(page))`. A page that calls
+    * `Remote.keepOpen` while it is built comes alive at once. When `maxPages` comes near, those who are not signed in wait
+    * for a touch, whatever this says.
+    */
+  var waking: PageRequest => Waking = Waking.byVisitor
+
+  /** How long a cache may keep a document that has nothing of anybody's: nobody is signed in, there is no HTTP session, and
+    * the page does not come alive at once. With 0, which holds if nobody says otherwise, a browser asks before it shows one
+    * again.
+    */
+  var cacheFor: FiniteDuration = Duration.Zero
+
   /** What the browser may load and run in the document, its `Content-Security-Policy`. If nobody says otherwise: scripts,
     * style sheets, fonts and connections of this server, pictures of this server and those that are written in the page,
     * nothing that is written into the document itself, and no frame of another site around it. An application that needs
@@ -61,7 +76,7 @@ final class RemoteSettings {
   /** Who is signed in: whoever the authentication in front of the application says. */
   var user: HttpServletRequest => Option[String] = _.remoteUser
 
-  /** Whether a page opens for somebody who is not signed in. It costs memory for every visitor. */
+  /** Whether a page opens for somebody who is not signed in. It costs memory for everybody who uses one (`waking`). */
   var anonymous: Boolean = false
 
   /** How long a page waits for its browser to come back. */
@@ -74,6 +89,14 @@ final class RemoteSettings {
 
   /** The same for a page whose user does nothing. `Remote.keepOpen` is for one that has to go on. */
   var idleFor: FiniteDuration = 30.minutes
+
+  /** How long a page goes on at the most that is hidden and whose user is not signed in: they are many, and most do not come
+    * back. `hiddenFor` holds for it as well.
+    */
+  var hiddenForAnonymous: FiniteDuration = 1.minute
+
+  /** The same for one whose user does nothing. */
+  var idleForAnonymous: FiniteDuration = 5.minutes
 
   /** What the browser keeps of a page is encrypted with this secret, so that the page can be built again after a restart of
     * the server; the others are the ones before it. Without one the server makes up its own with each start, and what was
@@ -97,7 +120,9 @@ final class RemoteSettings {
   /** The pages one browser may have open. When it opens another one, a hidden one ends that can be built again. */
   var maxPagesPerSession: Int = 20
 
-  /** The pages this application may have open. */
+  /** The pages this application may have open. While there are as many, no other comes alive, and who has a document reads
+    * on in it.
+    */
   var maxPages: Int = 10000
 
   /** The nodes a page may have. One that shows more ends. */
@@ -159,6 +184,8 @@ final class RemoteSettings {
   def setDocument(document: RemoteDocument => String): RemoteSettings      = { this.document = document; this }
   def setHtmlFirst(htmlFirst: Boolean): RemoteSettings                     = { this.htmlFirst = htmlFirst; this }
   def setDocumentWithin(within: FiniteDuration): RemoteSettings            = { documentWithin = within; this }
+  def setWaking(waking: PageRequest => Waking): RemoteSettings             = { this.waking = waking; this }
+  def setCacheFor(cacheFor: FiniteDuration): RemoteSettings                = { this.cacheFor = cacheFor; this }
   def setContentSecurityPolicy(policy: String): RemoteSettings             = { contentSecurityPolicy = Some(policy); this }
   def setTitle(title: String): RemoteSettings                              = { this.title = title; this }
   def addStyles(addresses: String*): RemoteSettings                        = { styles = styles ++ addresses; this }
@@ -167,6 +194,8 @@ final class RemoteSettings {
   def setGrace(grace: FiniteDuration): RemoteSettings                      = { this.grace = grace; this }
   def setHiddenFor(hiddenFor: FiniteDuration): RemoteSettings              = { this.hiddenFor = hiddenFor; this }
   def setIdleFor(idleFor: FiniteDuration): RemoteSettings                  = { this.idleFor = idleFor; this }
+  def setHiddenForAnonymous(hiddenFor: FiniteDuration): RemoteSettings     = { hiddenForAnonymous = hiddenFor; this }
+  def setIdleForAnonymous(idleFor: FiniteDuration): RemoteSettings         = { idleForAnonymous = idleFor; this }
   def setStateLifetime(lifetime: FiniteDuration): RemoteSettings           = { stateLifetime = lifetime; this }
   def setMaxStateSize(characters: Int): RemoteSettings                     = { maxStateSize = characters; this }
   def setFormMapper(mapper: JsonMapper): RemoteSettings                    = { formMapper = mapper; this }
@@ -208,6 +237,7 @@ final class RemoteSettings {
     require(documentWithin > Duration.Zero, "A document has to be given some time.")
     require(maxPages > 0 && maxPagesPerSession > 0 && maxNodes > 0 && maxMessagesPerSecond > 0, "A limit is 1 at least.")
     require(maxFileSize > 0 && maxFilesSize > 0, "A limit is 1 at least.")
+    require(cacheFor >= Duration.Zero && hiddenForAnonymous > Duration.Zero && idleForAnonymous > Duration.Zero, "A time cannot be negative.")
     require(hiddenFor > Duration.Zero && idleFor > Duration.Zero && stateLifetime > Duration.Zero, "A time cannot be negative.")
     require(maxStateSize > 0 && maxStateSize <= 1024 * 1024, "The state of a page has 1 MiB at most; a browser keeps no more.")
     // The browser says more than the state in its first message.

@@ -1,7 +1,7 @@
 package com.anjunar.scalaee.remote.internal
 
 import com.anjunar.scalaee.property.Subscription
-import com.anjunar.scalaee.remote.{IslandCode, PageRequest, Remote, RemoteFiles, RemotePages}
+import com.anjunar.scalaee.remote.{IslandCode, PageRequest, Remote, RemoteFiles, RemotePages, Waking}
 import com.anjunar.scalaee.servlet.http.HttpServletRequest
 import com.anjunar.scalaee.ui.component.{AbstractComponent, UiErrorHandler}
 import com.anjunar.scalaee.ui.document.DocumentRender
@@ -68,7 +68,8 @@ private[remote] final class PageDocument(pages: RemotePages, owner: Owner, reque
     val status = statuses.headOption.map(_.code)
       .orElse(DocumentRender.find(page) { case router: Router => router.responseStatus.get }.find(_ != 200))
       .getOrElse(200)
-    new PageDocument.Seen(status, open.get > 0)
+    val chosen = if (open.get > 0) Waking.AtOnce else settings.waking(this.page)
+    new PageDocument.Seen(status, if (owner.user.isEmpty) pages.underLoad(chosen) else chosen)
   }
 }
 
@@ -77,10 +78,10 @@ private[remote] object PageDocument {
 
   /** What a page has said besides what it shows.
     *
-    * @param status     what the server answers
-    * @param isKeptOpen whether it has to go on without its user, and to begin without them
+    * @param status what the server answers
+    * @param waking when it comes alive
     */
-  final class Seen(val status: Int, val isKeptOpen: Boolean)
+  final class Seen(val status: Int, val waking: Waking)
 
   /** Nobody is there to load a file yet. One that the user chooses waits for the page. */
   private object NoFiles extends PageFiles.Page {

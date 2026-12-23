@@ -71,7 +71,12 @@ final class RemotePages private[remote] (
   }
 
   /** What the player needs to know before it can say hello. */
-  private[remote] def start(request: HttpServletRequest, owner: Owner, more: (String, String | Int)*): String = {
+  private[remote] def start(request: HttpServletRequest, owner: Owner): String = start(request, owner, Waking.AtOnce)
+
+  /** Without a ticket for a page that does not come alive at once: the player gets one when it does. `more` is for a
+    * document with the page in it.
+    */
+  private[remote] def start(request: HttpServletRequest, owner: Owner, waking: Waking, more: (String, String | Int)*): String = {
     val texts = settings.texts(language(request))
     // A session that ends by itself is asked for three times in its life at least.
     val session = request.getSession(false).fold(0)(_.maxInactiveInterval)
@@ -81,14 +86,27 @@ final class RemotePages private[remote] (
       "alive"   -> s"${request.contextPath}${RemoteFilter.Prefix}/${settings.name}/alive",
       "every"   -> (if (session <= 0) 0 else math.min(session * 1000L / 3, RemotePages.AliveAtMost).toInt),
       "styles"  -> s"${request.contextPath}${RemoteFilter.Prefix}/${PlayerFiles.styles.name}",
-      "ticket"  -> tickets.issue(owner),
       "latency" -> settings.latency.toMillis.toInt,
       "most"    -> settings.maxMessageSize,
       "texts"   -> Map(
         "lost" -> texts.lost, "failed" -> texts.failed, "gone" -> texts.gone, "broken" -> texts.broken, "login" -> texts.login,
-        "limit" -> texts.limit, "large" -> texts.large, "reload" -> texts.reload, "lostEntries" -> texts.lostEntries, "openEntries" -> texts.openEntries
+        "limit" -> texts.limit, "busy" -> texts.busy, "large" -> texts.large, "reload" -> texts.reload, "lostEntries" -> texts.lostEntries, "openEntries" -> texts.openEntries
       )
-    ) ++ more)*)
+    ) :+ (waking match {
+      case Waking.AtOnce  => "ticket" -> tickets.issue(owner)
+      case Waking.OnSign  => "wake" -> RemoteWord.OnSign
+      case Waking.OnTouch => "wake" -> RemoteWord.OnTouch
+      case Waking.Never   => "wake" -> RemoteWord.Never
+    }) :++ more)*)
+  }
+
+  /** When a page of somebody who is not signed in comes alive at this moment, if `waking` is what the application says: the
+    * more pages there are, the more they want to be asked.
+    */
+  private[remote] def underLoad(waking: Waking): Waking = waking match {
+    case Waking.OnSign if size >= settings.maxPages * RemotePages.LoadedFrom => Waking.OnTouch
+    case Waking.AtOnce if size >= settings.maxPages                         => Waking.OnTouch
+    case other                                                              => other
   }
 
   /** The first of the languages the player speaks that the browser wants. */
@@ -103,7 +121,7 @@ final class RemotePages private[remote] (
     if (isStopped) Left(RemoteWord.Stop)
     else if (size >= settings.maxPages) {
       RemoteLog.warning(s"The application '${settings.name}' has ${settings.maxPages} pages open and takes no other.")
-      Left(RemoteWord.Limit)
+      Left(RemoteWord.Busy)
     } else if ((owner.session.nonEmpty || owner.user.nonEmpty) && !makeRoom(owner)) Left(RemoteWord.Limit)
     else if (!request.session.forall(RemoteFilter.isAlive)) Left(RemoteWord.Login)
     else
@@ -165,6 +183,9 @@ final class RemotePages private[remote] (
 }
 
 private object RemotePages {
+
+  /** The part of `maxPages` from which on a document waits until its user touches something. */
+  final val LoadedFrom = 0.8
 
   /** How often the player says at the most that its user is there, in milliseconds. */
   final val AliveAtMost = 5L * 60 * 1000
