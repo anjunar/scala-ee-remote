@@ -9,7 +9,7 @@ The first version, a preview.
 * A page goes on after an interruption, with what the user has typed meanwhile, the focus and the cursor. It waits a minute for its
   browser, and ends with the window, with the login and with the deployment.
 * Tables scroll and load as in a browser. Columns and windows are dragged in the browser itself, without waiting for the
-  server; the keyboard, the editors in a table's cells and the lists of combo boxes work. A table without a height of its own, as on a phone, has the
+  server; a table over a database takes 100,000 rows and more; the keyboard, the editors in a table's cells and the lists of combo boxes work. A table without a height of its own, as on a phone, has the
   rows that the window shows.
 * A page is built again after a restart, a new release, a reload or a longer absence, with what the user had entered in forms over
   models and in `remembered` values, the cursor and the scroll positions. The browser keeps that, encrypted with the application's secret

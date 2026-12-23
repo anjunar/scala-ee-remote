@@ -1,6 +1,6 @@
 # Scala EE Remote: architecture
 
-Draft 0.6, 2026-12-23. A member of the Scala EE family: pages of Scala EE UI that run on the server, for a browser that
+Draft 0.7, 2026-12-23. A member of the Scala EE family: pages of Scala EE UI that run on the server, for a browser that
 shows them over a WebSocket. Decided by the owner on 2026-12-22. Ids: decisions `ADR-Rn`, budgets `B-Rn` (the plan's),
 evidence `E-Rn`.
 
@@ -12,7 +12,8 @@ is built again with what its user had entered, after a restart, a release, a rel
 (`docs/evidence/E-R6-tables-windows-gestures.md`): tables that scroll, columns and windows that are dragged. R7
 (`docs/evidence/E-R7-islands-and-ember.md`): parts of a page that run in the browser, the editor Ember as the first. R8
 (`docs/evidence/E-R8-hardening.md`): tests without a browser, `remoteCheck`, `sbt dev`, a security review, the load test, a
-native image, phones. Nothing is released.
+native image, phones. After R8 (`docs/evidence/E-R9-many-rows.md`): tables over a database of 100,000 rows and of a million.
+0.9.0 is the first release, a preview.
 
 ## 1. Purpose and scope
 
@@ -640,10 +641,14 @@ what is in it. The system refuses some hundred connections of so many in one mom
 
 **Pages leave nothing.** 10 000 are opened, used and closed, 2000 a second, and the server has as much memory in use as before. That needs what the test
 found: with CDI, each request and each page left some 700 bytes in the container, in Scala EE Servlet 1.0.0 and 1.1.0 too. It is corrected
-here and in Scala EE UI; Servlet's correction is written and waits for a release of its own. Without it a server of 50 000 HTTP requests a day keeps 35 MB a day until it ends.
+here, in Scala EE UI 1.2 and in Scala EE Servlet 1.1.1. With an older Servlet a server of 50 000 HTTP requests a day keeps 35 MB a day until it ends.
 
 The numbers are from a machine on which other builds ran now and then. The medians repeat; 1000 users took between 0.35 and 0.69 processors, and the last
 answers are the machine's more than the server's (E-R8).
+
+**A table over a database of 100,000 rows** (E-R9) shows its middle, its end or another order in 45 to 60 ms, and in 100 with a line of 40 ms. The page
+asks for the rows that are seen and those of a screen more on either side, so that its edge is not empty while the wheel turns, and keeps 838 KiB after a jump.
+The limit is the browser's, which makes no element of any height: 559,000 rows of 32 pixels in Firefox, a million in Chromium and WebKit.
 
 ### 8.5 As a native image
 
@@ -707,3 +712,4 @@ The difference at the end is the garbage collector: a native image on Windows ha
 | 0.4 | 2026-12-22 | Package R6: 6.8 new, what follows the pointer; 1, what it is not for; 3, the player's size; ADR-R14 |
 | 0.5 | 2026-12-23 | Package R7: 7.6 new, islands; 7.7 new, the editor Ember; 5.2, long messages in parts, `large`, what `lost` says; 5.4, a state that is not all; 4.1, `islands`, `maxMessageSize`; ADR-R15 to ADR-R17 |
 | 0.6 | 2026-12-23 | Package R8: 8 anew, tests without a browser, `remoteCheck`, `sbt dev`, load, native image; 4.3, the document's policy; 7.2 and 7.3, what the security review changed; 5.4, several servers; ADR-R18 to ADR-R20 |
+| 0.7 | 2026-12-23 | 8.4, a table over a database of 100,000 rows and of a million; the released versions of the other members |

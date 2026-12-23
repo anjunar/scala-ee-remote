@@ -50,6 +50,30 @@ test('a table of 5000 rows scrolls, and asks for what is seen', async ({ page, n
   await expect(page.locator('.ui-table-view')).toHaveAttribute('aria-rowcount', '5001');
 });
 
+test('a table over a database of 100,000 rows goes anywhere, in any order', async ({ page, net }) => {
+  await page.goto(`${net.address}/open/tasks`);
+  await connected(page);
+  const shows = async (first, last) => {
+    await expect(page.getByText(`Task ${String(last).padStart(7, '0')}`, { exact: true })).toBeVisible();
+    const { isFull } = await seen(page);
+    expect(isFull).toBe(true);
+    await expect(page.getByText(`Task ${String(first).padStart(7, '0')}`, { exact: true })).toBeInViewport();
+  };
+  await shows(1, 10);
+  await page.click('#end');
+  await shows(99991, 100000);
+  await page.click('#middle');
+  await shows(50001, 49995);
+  await page.getByRole('columnheader', { name: 'Title' }).click(); // as they are
+  await shows(1, 10);
+  await page.getByRole('columnheader', { name: 'Title' }).click();
+  await shows(100000, 99991);
+  // Of 100,000 rows the page has asked for some hundred, and the browser has three screens.
+  expect(+await page.locator('#asked').textContent()).toBeLessThan(10);
+  expect(await page.locator('.ui-table-row-slot').count()).toBeLessThan(60);
+  await expect(page.locator('.ui-table-view')).toHaveAttribute('aria-rowcount', '100001');
+});
+
 test('the wheel, and the header goes with the columns', async ({ page, net }) => {
   await open(page, net, 'tables');
   await viewport(page).hover();
@@ -110,7 +134,7 @@ for (const [kind, what] of [['grown', 'the window'], ['boxed', 'a box around it'
     expect((await settled())[0]).toBe(0);
     await by(60000);
     expect((await settled())[0]).toBeGreaterThan(1000);
-    expect(await page.locator('.ui-table-row-slot').count()).toBeLessThan(80);
+    expect(await page.locator('.ui-table-row-slot').count()).toBeLessThan(120); // those of the window, and some 25 on either side
     // Rows that nobody has seen come in above, and are higher than thought.
     const place = number => row(page, number).evaluate(row => row.getBoundingClientRect().top);
     for (let step = 0; step < 8; step++) {

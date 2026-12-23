@@ -265,7 +265,7 @@ An application that is only shown this way needs no documents of its own: `setDo
 | | |
 |---|---|
 | Pages, events, fields, going on after an interruption, limits, the player | works in Chromium, Firefox and WebKit |
-| Tables, forms and nearly all controls of Scala EE UI | work: tables scroll and load, columns are dragged, cells are edited, with the keyboard too. `imageCropper` does not |
+| Tables, forms and nearly all controls of Scala EE UI | work: tables scroll and load, over 100,000 rows of a database and more ([measured](docs/evidence/E-R9-many-rows.md)), columns are dragged, cells are edited, with the keyboard too. `imageCropper` does not |
 | Addresses and navigation, also within an application of the browser's; services from CDI; files there and back | works in the same browsers |
 | Windows and notifications of Scala EE UI | work, windows are moved and made larger |
 | A page that is built again after a restart, a release, a reload or a longer absence | works in the same browsers |

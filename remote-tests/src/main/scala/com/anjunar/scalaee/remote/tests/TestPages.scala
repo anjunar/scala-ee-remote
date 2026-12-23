@@ -48,6 +48,7 @@ object TestPages {
       case "client" => TestForms.main(page)
       case "island" => TestIslands.main(page)
       case "document" => TestDocuments.main(page)
+      case "tasks"  => TestTasks.main(page)
       case "tables" | "rows" | "grown" | "boxed" | "list" | "windows" | "editors" => TestTables.of(kind)
       case "broken" => throw new IllegalStateException("expected: a page that cannot be built")
       case "large"  => new Tag("main")({ (1 to 200).foreach(number => tag("p") { text(s"$number") {} }) })

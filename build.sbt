@@ -56,11 +56,12 @@ ThisBuild / versionScheme := Some("early-semver")
 ThisBuild / scalaVersion  := scalaV
 ThisBuild / scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked", "-Wunused:imports,privates,locals", "-Yexplicit-nulls")
 
-// Scala EE UI 1.3 is where a page can run without a browser (its module remote).
-lazy val uiV        = "1.3.0-SNAPSHOT"
+// Scala EE UI 1.2 is where a page can run without a browser (its module remote), and Scala EE Servlet 1.1.1 leaves nothing in
+// the container of CDI (docs/ARCHITECTURE.md 8.4).
+lazy val uiV        = "1.2.0"
 lazy val emberV     = "3.7.0"
 lazy val webSocketV = "1.1.0"
-lazy val servletV   = "1.1.0"
+lazy val servletV   = "1.1.1"
 lazy val mapperV    = "1.1.0"
 lazy val ormV       = "1.1.0"
 lazy val munitV     = "1.2.0"
@@ -250,6 +251,8 @@ lazy val remoteTests = project
       "com.anjunar"   %% "scala-ee-ui-rest"             % uiV,
       // The documents of Ember's editor on the server (7.7).
       "com.anjunar"   %% "scala-ee-ui-ember-document-formats" % emberV,
+      // The table with 100,000 rows of a database.
+      "org.xerial"     % "sqlite-jdbc"                    % "3.54.1.0",
       // Forms over its entities (5.4), without a database.
       "com.anjunar"   %% "scala-ee-orm-json-mapper"     % ormV   % Test,
       "org.scalameta" %% "munit"                        % munitV % Test
