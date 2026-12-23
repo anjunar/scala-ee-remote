@@ -28,7 +28,7 @@ player says after a reload that it is not there.
 | | Budget | Measured |
 |---|---|---|
 | B-R1, the player | 60 KiB with gzip | 32.4 KiB; 31.6 before this package |
-| the editor's program | none | 736 KiB with gzip, 2.6 MiB without; its style sheet 6 KiB |
+| the editor's program | none | 736 KiB with gzip, 2.6 MiB without; its style sheets 7.5 KiB |
 | until the editor is there, on the same machine | none | 0.6 s with an empty cache, 0.05 to 0.08 s after that |
 | the first sentence in a new document | | 26 KB, once: a new document has 23 KB of Word's styles |
 | each sentence after that | | one message of 68 bytes for 26 characters |
