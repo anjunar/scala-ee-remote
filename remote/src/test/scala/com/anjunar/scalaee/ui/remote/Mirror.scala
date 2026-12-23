@@ -16,10 +16,16 @@ final class Mirror {
   val commands: mutable.ArrayBuffer[Vector[Any]] = mutable.ArrayBuffer.empty
   var operations: Int               = 0
 
+  private val rules = mutable.ArrayBuffer.empty[Any]
+
+  /** What it looks after for the page: the kind of each watch, and its elements. */
+  val watches: mutable.LinkedHashMap[Int, (Int, Vector[Element])] = mutable.LinkedHashMap.empty
+
   def size: Int = nodes.size
 
   def begin(tree: Any): Unit = {
     nodes.clear()
+    rules.clear()
     last = 0
     root = new Element("")
     number(root)
@@ -57,9 +63,14 @@ final class Mirror {
       }
       element.styles ++= pairs(3).view.mapValues(_.toString)
       element.properties ++= pairs(4)
-      element.listeners = parts.lift(5).fold("")(_.toString)
+      element.listeners = parts.lift(5).fold(Vector.empty)(listeners)
       element
     case other => throw new IllegalArgumentException(s"no node: $other")
+  }
+
+  private def listeners(told: Any): Vector[Any] = told.asInstanceOf[Vector[Any]].map {
+    case place: Number => rules(place.intValue)
+    case rule          => rules += rule; rule
   }
 
   private def place(parent: Element, node: Node, before: Node | Null): Unit = {
@@ -97,8 +108,10 @@ final class Mirror {
       case "a"                   => merge(element.attributes)
       case "s"                   => merge(element.styles)
       case "p"                   => element.properties ++= members
-      case "l"                   => element.listeners = operation(2).toString
-      case "u" | "r" | "y" | "f" | "m" | "c" => commands += operation
+      case "l"                   => element.listeners = listeners(operation(2))
+      case "w" if operation.length == 2 => watches.remove(int(1)).getOrElse(throw new IllegalStateException("a watch ended twice"))
+      case "w"                   => watches(int(1)) = int(2) -> (3 until operation.length).map(i => nodes(int(i)).asInstanceOf[Element]).toVector
+      case "u" | "r" | "b" | "y" | "f" | "v" | "m" | "c" => commands += operation
       case other                 => throw new IllegalArgumentException(s"no operation: $other")
     }
   }
@@ -125,7 +138,13 @@ object Mirror {
     val attributes = mutable.TreeMap.empty[String, String]
     val styles     = mutable.TreeMap.empty[String, String]
     val properties = mutable.TreeMap.empty[String, Any]
-    var listeners  = ""
+    var listeners  = Vector.empty[Any]
+
+    /** The rules of its listeners for `kind`: flags, keys and what they ignore. */
+    def rules(kind: String): Vector[Vector[Any]] = listeners.collect {
+      case `kind`                                       => Vector(0)
+      case rule: Vector[?] if rule.headOption.contains(kind) => rule.tail
+    }
 
     def descendants: Vector[Element] = children.toVector.flatMap {
       case element: Element => element +: element.descendants
@@ -142,7 +161,7 @@ object Mirror {
   def show(node: Node): String = node match {
     case text: Text       => s"'${text.text}'"
     case element: Element =>
-      shown(element.tag, element.attributes.toMap, element.styles.toMap, element.properties.toMap, element.listeners, element.children.toVector.map(show))
+      shown(element.tag, element.attributes.toMap, element.styles.toMap, element.properties.toMap, element.listeners.toString, element.children.toVector.map(show))
   }
 
   def show(node: RemoteNode): String = node match {
@@ -150,7 +169,7 @@ object Mirror {
     case element: RemoteElement =>
       shown(
         element.tagName, element.attributePairs.toMap, element.stylePairs.toMap,
-        element.shownProperties.toMap, element.listenerNames, element.shownChildren.toVector.map(show)
+        element.shownProperties.toMap, Engine.parseJson(element.shownListeners.mkString("[", ",", "]")).toString, element.shownChildren.toVector.map(show)
       )
   }
 

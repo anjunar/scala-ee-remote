@@ -2,6 +2,7 @@ package com.anjunar.scalaee.ui.browsertests
 
 import com.anjunar.scalaee.property.{ListProperty, Property}
 import com.anjunar.scalaee.reflection.annotation.reflect
+import com.anjunar.scalaee.ui.browser.{EventRule, Keys}
 import com.anjunar.scalaee.ui.component.{AbstractComponent, UiEnvironment}
 import com.anjunar.scalaee.ui.dsl.DslLayer
 import com.anjunar.scalaee.ui.dsl.DslLayer.render
@@ -16,7 +17,7 @@ import com.anjunar.scalaee.ui.html.AttributeDsl.{id, id_=, lang, lang_=}
 import com.anjunar.scalaee.ui.html.Body.body
 import com.anjunar.scalaee.ui.html.Button.{button, buttonType}
 import com.anjunar.scalaee.ui.html.Div.div
-import com.anjunar.scalaee.ui.html.EventDsl.{on, onClick, onKey}
+import com.anjunar.scalaee.ui.html.EventDsl.{on, onClick}
 import com.anjunar.scalaee.ui.html.Head.head
 import com.anjunar.scalaee.ui.html.Heading.heading
 import com.anjunar.scalaee.ui.html.Li.li
@@ -99,13 +100,14 @@ final class RemoteDocument(url: String, environment: UiEnvironment, world: Remot
         paragraph { id = "echo"; text(subject.value.map(_.toUpperCase)) {} }
         textAreaInput(_.body) {
           id = "body"
-          onKey("Enter", "Ctrl+s") { event => world.keys += s"body ${event.details.chord}" }
+          on("keydown", Keys("Enter").plain.prevent)(_ => world.keys += "body Enter")
+          on("keydown", Keys("s").withShortcut.prevent)(_ => world.keys += "body Ctrl+s")
         }
         selectInput(_.kind, Seq(SelectOption("plain", Property("Plain")), SelectOption("sealed", Property("Sealed")))) { id = "kind" }
         checkboxInput(_.urgent) { id = "urgent" }
         button("Send") { id = "send"; buttonType("submit") }
         press("clear")(subject.value.set(""))
-        press("focus")(subject.focus())
+        press("focus")(subject.host.focus())
         on("submit") { _ =>
           val letter = edited.value.get
           world.sent += s"${letter.subject.get}|${letter.body.get}|${letter.kind.get}|${letter.urgent.get}"
@@ -116,21 +118,21 @@ final class RemoteDocument(url: String, environment: UiEnvironment, world: Remot
       div {
         id = "keys"
         AttributeDsl.setAttribute("tabindex", "0")
-        on("keydown") { event => world.keys += s"outer ${event.details.key}" }
+        on("keydown") { event => world.keys += s"outer ${event.key}" }
         input("keyed", standalone = true) {
           id = "keyed"
           on("keydown") { event =>
-            world.keys += s"inner ${event.details.key}${if (event.details.ctrl) " ctrl" else ""}"
-            if (event.details.key == "x") event.stopPropagation()
+            world.keys += s"inner ${event.key}${if (event.ctrl) " ctrl" else ""}"
+            if (event.key == "x") event.stopPropagation()
           }
         }
       }
-      div { id = "menu"; text("menu") {}; on("contextmenu", preventDefault = true) { event => world.keys += s"menu ${event.details.button}" } }
+      div { id = "menu"; text("menu") {}; on("contextmenu", EventRule.prevent) { event => world.keys += s"menu ${event.button}" } }
 
       div {
         id = "area"
-        on("pointermove") { event => world.keys += s"move ${event.details.x.toInt}" }
-        on("pointerup") { event => world.keys += s"up ${event.details.x.toInt}" }
+        on("pointermove") { event => world.keys += s"move ${event.x.toInt}" }
+        on("pointerup") { event => world.keys += s"up ${event.x.toInt}" }
       }
 
       div { AttributeDsl.setAttribute("style", "height: 3000px") }

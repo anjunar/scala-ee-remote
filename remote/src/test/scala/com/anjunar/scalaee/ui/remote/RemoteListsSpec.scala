@@ -1,6 +1,7 @@
 package com.anjunar.scalaee.ui.remote
 
 import com.anjunar.scalaee.property.ListProperty
+import com.anjunar.scalaee.ui.browser.Watch
 import com.anjunar.scalaee.ui.component.{AbstractComponent, AbstractCustomComponent, UiEnvironment}
 import com.anjunar.scalaee.ui.control.data.ListDataSource
 import com.anjunar.scalaee.ui.control.datagrid.DataGrid
@@ -50,7 +51,7 @@ class RemoteListsSpec extends AsyncFunSuite {
     val ui = new RemoteUi(visit => { at(visit.environment); new Block(body) })
     val browser = new TestBrowser(ui, cookies = cookies)
     // The page may ask for sizes a moment later only.
-    until { browser.read(); browser.mirror.root.descendants.exists(_.listeners.contains("#size")) }.map(_ => browser)
+    until { browser.read(); browser.mirror.watches.nonEmpty }.map(_ => browser)
   }
 
   extension (browser: TestBrowser) {
@@ -60,8 +61,13 @@ class RemoteListsSpec extends AsyncFunSuite {
     /** The browser measures the elements named `name`, and shows what comes of it. */
     private def size(name: String, width: Double, height: Double): Unit = sizes(the(name).map(_ -> (width, height)))
     private def sizes(all: Vector[(Mirror.Element, (Double, Double))]): Unit = {
-      val told = all.map { case (element, (width, height)) => s"[${browser.mirror.numberOf(element)},$width,$height,$height]" }
-      browser.say(s""""type":"#size","sizes":[${told.mkString(",")}]""")
+      val told = all.flatMap { case (element, (width, height)) =>
+        browser.mirror.watches.collect {
+          case (number, (Watch.Size, Vector(`element`)))        => s"[$number,$width,$height,$width,$height]"
+          case (number, (Watch.Viewport, Vector(`element`, _))) => s"[$number,$width,$height,$width,$height,-1]"
+        }
+      }
+      browser.say(s""""type":"#","news":[${told.mkString(",")}]""")
       browser.read()
     }
     private def scroll(name: String, top: Double, left: Double = 0): Unit = {
@@ -111,18 +117,19 @@ class RemoteListsSpec extends AsyncFunSuite {
     }
   }
 
-  test("rows that are higher than expected keep what is seen in its place") {
+  test("rows that are higher than expected make the list longer, and the browser keeps what is seen in its place") {
     open()(list(entries(1000))()).map { browser =>
       browser.size("ui-virtual-list-viewport", 600, 400)
       browser.scroll("ui-virtual-list-viewport", 4000)
       assert(browser.cells.contains(100) && isRun(browser.cells))
-      val above = browser.the("ui-virtual-list-cell").filter(_.textContent.toInt < 100)
+      val above  = browser.the("ui-virtual-list-cell").filter(_.textContent.toInt < 100)
+      val before = browser.cells
       assert(above.nonEmpty)
       browser.sizes(above.map(_ -> (600.0, 50.0)))
-      // Ten pixels more for each row above: by as much further, from where the user is by then.
-      val scroll = browser.scrolls.last
-      assert(browser.scrolls.size == 1 && scroll.size == 5)
-      assert(scroll(4).asInstanceOf[Number].doubleValue == above.size * 10)
+      // It has moved what is seen by itself, or keeps it there (`lists.spec.mjs`), and is not told to scroll.
+      assert(browser.scrolls.isEmpty && browser.cells.contains(100) && isRun(browser.cells))
+      browser.scroll("ui-virtual-list-viewport", 4000 + above.size * 10)
+      assert(browser.cells.contains(100) && browser.cells.last == before.last && isRun(browser.cells))
     }
   }
 
@@ -167,7 +174,7 @@ class RemoteListsSpec extends AsyncFunSuite {
     open()(table(entries(100), shown = _)).map { browser =>
       browser.size("ui-table-viewport", 600, 320)
       val view = browser.the("ui-table-view").head
-      assert(view.listeners.contains("keydown?\t") && view.listeners.contains("\t.ArrowDown"))
+      assert(view.rules("keydown").exists(rule => rule(1).asInstanceOf[Vector[Any]].contains("ArrowDown")))
       browser.event(view, "keydown", ""","key":"ArrowDown"""")
       browser.event(view, "keydown", ""","key":"ArrowDown"""")
       assert(shown.nn.selectedIndexProperty.get == 1)
@@ -187,13 +194,11 @@ class RemoteListsSpec extends AsyncFunSuite {
       browser.click(row.descendants.filter(_.attribute("class").contains("ui-table-cell")).head)
       browser.read()
       assert(shown.nn.selectedIndexProperty.get == 103 && row.attribute("aria-selected") == "true")
-      browser.click(browser.the("ui-table-row").find(_.textContent.startsWith("105")).get.descendants.find(_.tag == "button").get)
+      // That the click was on a button in the row, the browser knows.
+      val other = browser.the("ui-table-row").find(_.textContent.startsWith("105")).get
+      val not   = (other +: other.descendants).flatMap(element => element.rules("click").filter(_.size == 3).map(rule => s"""[${browser.mirror.numberOf(element)},"${rule(2)}"]"""))
+      browser.click(other.descendants.find(_.tag == "button").get, s""","not":[${not.mkString(",")}]""")
       assert(shown.nn.selectedIndexProperty.get == 103)
-      // The focus that a key brings shows the row that has it.
-      browser.scroll("ui-table-viewport", 0)
-      browser.event(browser.the("ui-table-view").head, "focusin", ""","visible":1""")
-      browser.read()
-      assert(browser.scrolls.size == 1)
     }
   }
 
@@ -204,7 +209,7 @@ class RemoteListsSpec extends AsyncFunSuite {
       browser.scroll("ui-table-viewport", 1e300, -5)
       assert(browser.rows.size < 1000)
       browser.size("ui-table-viewport", -1, -1)
-      browser.say(""""type":"#size","sizes":[[1,"a",null,{}],[99999,1,1,1],5]""")
+      browser.say(""""type":"#","news":[[1,"a",null,{}],[99999,1,1,1],5,[]]""")
       browser.scroll("ui-table-viewport", 0)
       assert(browser.rows.head == 0 && browser.session.isOpen)
     }

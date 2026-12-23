@@ -1,6 +1,6 @@
 package com.anjunar.scalaee.ui.remote
 
-import com.anjunar.scalaee.ui.browser.{Engine, EventDetails}
+import com.anjunar.scalaee.ui.browser.Engine
 import com.anjunar.scalaee.websocket.{CloseCode, CloseCodes, CloseReason, OnClose, OnMessage, Session}
 
 import scala.util.control.NonFatal
@@ -95,40 +95,34 @@ private object RemoteEndpoint {
 
     private def flag(name: String): Boolean = all.contains(name)
 
+    private def list(name: String): Vector[?] = all.get(name) match {
+      case Some(members: Vector[?]) => members
+      case _                        => Vector.empty
+    }
+
     def event: BrowserEvent =
       new BrowserEvent(
-        number = int("n"),
-        values = all.get("values") match {
-          case Some(pairs: Vector[?]) => pairs.collect { case Vector(number, value) => whole(number) -> value }
-          case _                      => Vector.empty
-        },
-        sizes = all.get("sizes") match {
-          case Some(sizes: Vector[?]) =>
-            sizes.collect { case Vector(number, width, height, outer) => whole(number) -> BrowserSize.of(real(width), real(height), real(outer)) }
-          case _ => Vector.empty
-        },
-        url = Some(text("url")).filter(_.startsWith("/")),
         target = int("on"),
         kind = text("type"),
+        number = int("n"),
+        values = list("values").collect { case Vector(number, value) => whole(number) -> value },
+        news = list("news").collect { case told: Vector[?] if told.nonEmpty => whole(told.head) -> told.tail.map(real) },
+        url = Some(text("url")).filter(_.startsWith("/")),
         bubbles = !flag("alone"),
-        details = new EventDetails(
-          key = text("key"),
-          code = text("code"),
-          button = int("button"),
-          x = number("x"),
-          y = number("y"),
-          alt = flag("alt"),
-          ctrl = flag("ctrl"),
-          meta = flag("meta"),
-          shift = flag("shift"),
-          repeat = flag("repeat"),
-          composing = flag("composing"),
-          handled = false,
-          data = text("data"),
-          focusVisible = flag("visible"),
-          scrollTop = number("top"),
-          scrollLeft = number("left")
-        )
+        key = text("key"),
+        button = if (flag("button")) int("button") else -1,
+        x = number("x"),
+        y = number("y"),
+        alt = flag("alt"),
+        ctrl = flag("ctrl"),
+        meta = flag("meta"),
+        shift = flag("shift"),
+        isRepeated = flag("repeat"),
+        isComposing = flag("composing"),
+        detail = text("data"),
+        scrollTop = number("top"),
+        scrollLeft = number("left"),
+        refused = list("not").collect { case Vector(number, why: String) => real(number).toInt -> why }
       )
   }
 
@@ -139,11 +133,13 @@ private object RemoteEndpoint {
     }
   }
 
+  /** No browser has anything a billion pixels away. */
   private def real(value: Any): Double = value match {
-    case number: Double => number
-    case number: Int    => number.toDouble
+    case number: Double => math.max(-Farthest, math.min(number, Farthest))
+    case number: Int    => real(number.toDouble)
     case _              => 0
   }
+  private final val Farthest = 1e9
 
   private def whole(value: Any): Int = value match {
     case number: Int                                                    => number

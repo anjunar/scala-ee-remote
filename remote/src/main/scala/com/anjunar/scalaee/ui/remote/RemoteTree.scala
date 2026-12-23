@@ -1,5 +1,7 @@
 package com.anjunar.scalaee.ui.remote
 
+import com.anjunar.scalaee.property.Subscription
+import com.anjunar.scalaee.ui.browser.Watch
 import com.anjunar.scalaee.ui.ssr.SsrHostElement
 
 import scala.collection.mutable
@@ -25,6 +27,16 @@ private[remote] final class RemoteTree(wake: () => Unit, private[remote] val aft
   private val commands = ArrayBuffer.empty[JsonText => Boolean]
   private var last     = 0
 
+  // What was said of listeners, and in which place: the many rows of a table have the same.
+  private val rules    = mutable.HashMap.empty[String, Int]
+
+  private val watches  = mutable.HashMap.empty[Int, RemoteWatch]
+  private val unsaid   = mutable.LinkedHashSet.empty[RemoteWatch]
+  private var names    = 0
+
+  /** The elements that listen at the browser's window. */
+  private[remote] val atWindow = mutable.LinkedHashSet.empty[RemoteElement]
+
   private[remote] def note(node: RemoteNode): Unit = {
     noted += node
     wake()
@@ -36,20 +48,11 @@ private[remote] final class RemoteTree(wake: () => Unit, private[remote] val aft
     if (last != 0) wake()
   }
 
-  def focus(element: RemoteElement, isInPlace: Boolean, isChosen: Boolean): Unit =
+  /** The same at an element: nothing if the browser does not have it by then. */
+  def command(kind: String, element: RemoteElement, more: => String = ""): Unit =
     command { out =>
       val shown = element.number != 0
-      if (shown) out.raw("[\"f\",").number(element.number).raw(if (!isInPlace) "]" else if (isChosen) ",2]" else ",1]")
-      shown
-    }
-
-  /** Scrolls in `element`, `position` answering where to when it is written: `top,left` or `top,left,further`. */
-  def scroll(element: RemoteElement)(position: () => String): Unit =
-    command { out =>
-      // Asked for in any case: it is not wanted any more then.
-      val to    = position()
-      val shown = element.number != 0
-      if (shown) out.raw("[\"m\",").number(element.number).raw(',').raw(to).raw(']')
+      if (shown) out.raw("[\"").raw(kind).raw("\",").number(element.number).raw(more).raw(']')
       shown
     }
 
@@ -57,6 +60,7 @@ private[remote] final class RemoteTree(wake: () => Unit, private[remote] val aft
 
   def pushUrl(url: String): Unit    = command { out => out.raw("[\"u\",").string(url).raw(']'); true }
   def replaceUrl(url: String): Unit = command { out => out.raw("[\"r\",").string(url).raw(']'); true }
+  def leaveFor(url: String): Unit   = command { out => out.raw("[\"b\",").string(url).raw(']'); true }
 
   def scrollTo(fragment: Option[String]): Unit =
     command { out => out.raw("[\"y\",").string(fragment.getOrElse("")).raw(']'); true }
@@ -65,6 +69,62 @@ private[remote] final class RemoteTree(wake: () => Unit, private[remote] val aft
 
   /** How many nodes the browser has. */
   def size: Int = known.size
+
+  /** A name for CSS that no other element of the page has. */
+  def nextName(): String = { names += 1; s"--ui-$names" }
+
+  /** Whether an element of the page has this id. */
+  def hasId(id: String): Boolean = {
+    def isIn(element: RemoteElement): Boolean = element.attribute("id").contains(id) || element.shownChildren.exists {
+      case inner: RemoteElement => isIn(inner)
+      case _                    => false
+    }
+    isIn(root)
+  }
+
+  // ----------------------------------------------------------------------------------------------- what is looked after
+
+  def watch(kind: Int, elements: List[RemoteElement], report: Vector[Double] => Unit): Subscription = {
+    names += 1
+    val watch = new RemoteWatch(names, kind, elements, report)
+    watches(watch.number) = watch
+    elements.foreach(element => element.watches ::= watch)
+    settle(watch)
+    Subscription.onClose {
+      watches.remove(watch.number)
+      elements.foreach(element => element.watches = element.watches.filterNot(_ eq watch))
+      settle(watch)
+    }
+  }
+
+  private def settle(watch: RemoteWatch): Unit = {
+    unsaid += watch
+    if (last != 0) wake()
+  }
+
+  /** The browser has looked. */
+  def report(number: Int, told: Vector[Double]): Unit =
+    watches.get(number).filter(watch => told.length == Watch.results(watch.kind)).foreach(_.report(told))
+
+  /** The watches that began or ended, or whose elements the browser has got or lost: `["w", number, kind, elements...]`, or
+    * the number alone where there is nothing to look at any more.
+    */
+  private def writeWatches(out: JsonText, more: Boolean): Boolean = {
+    var any = more
+    unsaid.foreach { watch =>
+      val at = if (watches.contains(watch.number) && watch.elements.forall(_.number != 0)) watch.elements.map(_.number) else Nil
+      if (at != watch.shownAt) {
+        watch.shownAt = at
+        if (any) out.raw(',')
+        any = true
+        out.raw("[\"w\",").number(watch.number)
+        if (at.nonEmpty) (watch.kind :: at).foreach(number => out.raw(',').number(number))
+        out.raw(']')
+      }
+    }
+    unsaid.clear()
+    any
+  }
 
   // -------------------------------------------------------------------------------------------------- the whole tree
 
@@ -78,6 +138,8 @@ private[remote] final class RemoteTree(wake: () => Unit, private[remote] val aft
     }
     noted.clear()
     last = 0
+    rules.clear()
+    watches.valuesIterator.foreach(_.shownAt = Nil)
     number(root)
     writeNodes(root.shownChildren, 0, root.shownChildren.length, out)
   }
@@ -86,6 +148,12 @@ private[remote] final class RemoteTree(wake: () => Unit, private[remote] val aft
     last += 1
     node.number = last
     known(last) = node
+    lookAgain(node)
+  }
+
+  private def lookAgain(node: RemoteNode): Unit = node match {
+    case element: RemoteElement => unsaid ++= element.watches
+    case _                      => ()
   }
 
   private def writeNodes(nodes: Array[RemoteNode], from: Int, until: Int, out: JsonText): Unit = {
@@ -118,7 +186,7 @@ private[remote] final class RemoteTree(wake: () => Unit, private[remote] val aft
     val children   = element.shownChildren
     val styles     = element.stylePairs.toVector
     val properties = element.shownProperties
-    val listeners  = element.listenerNames
+    val listeners  = element.shownListeners
 
     val parts =
       if (listeners.nonEmpty) 5
@@ -133,7 +201,22 @@ private[remote] final class RemoteTree(wake: () => Unit, private[remote] val aft
     if (parts >= 2) { out.raw(','); if (children.isEmpty) out.raw('0') else writeNodes(children, 0, children.length, out) }
     if (parts >= 3) { out.raw(','); writePairs(styles, out) }
     if (parts >= 4) { out.raw(','); writePairs(properties, out) }
-    if (parts >= 5) out.raw(',').string(listeners)
+    if (parts >= 5) writeListeners(listeners, out)
+    out.raw(']')
+  }
+
+  /** `,[listener, ...]`, where one that was said before is the place at which it was, counted from 0. */
+  private def writeListeners(listeners: Vector[String], out: JsonText): JsonText = {
+    out.raw(",[")
+    listeners.zipWithIndex.foreach { (text, i) =>
+      if (i > 0) out.raw(',')
+      rules.get(text) match {
+        case Some(place) => out.number(place)
+        case None        =>
+          rules(text) = rules.size
+          out.raw(text)
+      }
+    }
     out.raw(']')
   }
 
@@ -195,7 +278,7 @@ private[remote] final class RemoteTree(wake: () => Unit, private[remote] val aft
           pairs("a", changes.attributes)(name => element.attribute(name).orNull)
           pairs("s", changes.styles)(name => element.style(name).orNull)
           pairs("p", changes.properties)(element.shownProperty)
-          if (changes.listeners) operation("l", element.number).raw(',').string(element.listenerNames).raw(']')
+          if (changes.listeners) writeListeners(element.shownListeners, operation("l", element.number)).raw(']')
         }
     }
     writeCommands(out, any)
@@ -203,7 +286,7 @@ private[remote] final class RemoteTree(wake: () => Unit, private[remote] val aft
 
   /** What came after the changes; `more` where something is written before it. */
   def writeCommands(out: JsonText, more: Boolean): Unit = {
-    var any = more
+    var any = writeWatches(out, more)
     val all = commands.toArray
     commands.clear()
     all.foreach { write =>
@@ -242,6 +325,7 @@ private[remote] final class RemoteTree(wake: () => Unit, private[remote] val aft
   private def forget(node: RemoteNode): Unit = {
     known.remove(node.number)
     node.number = 0
+    lookAgain(node)
     node match {
       case element: RemoteElement => element.shownChildren.foreach(child => if (child.number != 0) forget(child))
       case _                      => ()

@@ -1,10 +1,10 @@
 package com.anjunar.scalaee.ui.remote
 
-import com.anjunar.scalaee.ui.browser.{Engine, EventDetails, RenderRoot}
+import com.anjunar.scalaee.ui.browser.{Engine, RenderRoot}
 import com.anjunar.scalaee.ui.browser.conformance.{Box, BrowserProbe, Field, NodeReader, ProbeButton}
 import com.anjunar.scalaee.ui.component.{AbstractComponent, HostNode}
 import com.anjunar.scalaee.ui.ssr.conformance.StringProbe
-import com.anjunar.scalaee.ui.ssr.{SsrCommentNode, SsrNode}
+import com.anjunar.scalaee.ui.ssr.SsrNode
 import com.anjunar.scalaee.ui.testkit.NativeTree
 import com.anjunar.scalaee.ui.testkit.conformance.{Conformance, Scenarios}
 import org.scalatest.funsuite.AnyFunSuite
@@ -21,11 +21,10 @@ class RemoteTier1Spec extends AnyFunSuite {
 
     val reader: NodeReader = new NodeReader {
       def isAttached(node: HostNode): Boolean = node.asInstanceOf[SsrNode].parentElement.nonEmpty
-      def isAnchor(node: HostNode): Boolean   = node.isInstanceOf[SsrCommentNode]
+      def isAnchor(node: HostNode): Boolean   = false
 
       def describe(node: HostNode): String = node match {
         case text: RemoteText       => s"text \"${text.getText}\""
-        case comment: SsrCommentNode => s"comment ${comment.text}"
         case element: RemoteElement => element.tagName
         case other                  => other.getClass.getSimpleName
       }
@@ -80,9 +79,9 @@ class RemoteTier1Spec extends AnyFunSuite {
     private def happen(component: AbstractComponent & com.anjunar.scalaee.ui.html.ElementComponent, kind: String): Unit = {
       update()
       val element = component.host.asInstanceOf[RemoteElement]
-      if (!mirror.node(element.number).asInstanceOf[Mirror.Element].listeners.split(' ').contains(kind))
+      if (!mirror.node(element.number).asInstanceOf[Mirror.Element].rules(kind).nonEmpty)
         throw new IllegalStateException(s"the browser does not tell of a $kind")
-      component.environment.run(kind)(element.fire(kind, new RemoteUiEvent(EventDetails.empty, element)))
+      component.environment.run(kind)(element.fire(new RemoteUiEvent(new BrowserEvent(element.number, kind), element), isAtWindow = false))
     }
   }
 

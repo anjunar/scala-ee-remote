@@ -1,13 +1,13 @@
 package com.anjunar.scalaee.ui.remote
 
 import com.anjunar.scalaee.property.{ListProperty, Property}
-import com.anjunar.scalaee.ui.browser.EventDetails
+import com.anjunar.scalaee.ui.browser.{EventRule, Keys, UiEvent}
 import com.anjunar.scalaee.ui.component.{AbstractComponent, AbstractCustomComponent, UiEnvironment, UiErrorHandler}
 import com.anjunar.scalaee.ui.dsl.DslLayer
 import com.anjunar.scalaee.ui.html.AttributeDsl.setAttribute
 import com.anjunar.scalaee.ui.html.Button.button
 import com.anjunar.scalaee.ui.html.Div.div
-import com.anjunar.scalaee.ui.html.EventDsl.{on, onClick}
+import com.anjunar.scalaee.ui.html.EventDsl.{on, onClick, onWindow}
 import com.anjunar.scalaee.ui.html.Li.li
 import com.anjunar.scalaee.ui.html.PropertyDsl.{property, setProperty}
 import com.anjunar.scalaee.ui.html.TextComponent.text
@@ -56,7 +56,7 @@ class RemotePageSpec extends AsyncFunSuite {
     val browser = new TestBrowser(ui, "/start?x=1#here")
     for {
       _ <- shown(browser)
-      _ = assert(browser.mirror.find("button").head.listeners == "click")
+      _ = assert(browser.mirror.find("button").head.listeners == Vector("click"))
       _ = browser.click(browser.mirror.find("button").head)
       _ = browser.read()
     } yield {
@@ -134,15 +134,15 @@ class RemotePageSpec extends AsyncFunSuite {
 
   test("an event goes from the inside out, until a handler stops it, and says what was pressed") {
     val order   = new StringBuilder
-    var details = EventDetails.empty
+    var last: UiEvent | Null = null
     val browser = new TestBrowser(page { _ =>
       div {
         on("keydown") { _ => order.append("out ") }
         div {
           on("keydown") { event =>
             order.append("middle ")
-            details = event.details
-            if (event.details.key == "Escape") event.stopPropagation()
+            last = event
+            if (event.key == "Escape") event.stopPropagation()
           }
           button("b") { on("keydown") { _ => order.append("in ") } }
         }
@@ -156,7 +156,40 @@ class RemotePageSpec extends AsyncFunSuite {
       _     = browser.event(inner, "keydown", ""","key":"a","alone":1""")
     } yield {
       assert(order.toString == "in middle out in middle in ")
-      assert(details.key == "Escape" && details.isPlain)
+      assert(last.nn.key == "Escape" && !last.nn.shift && last.nn.button == -1)
+    }
+  }
+
+  test("each listener gets what its rule lets through, with what the browser alone knows, and the window's come last") {
+    val order   = new StringBuilder
+    val browser = new TestBrowser(page { _ =>
+      div {
+        on("keydown", Keys("a", "b").plain) { event => order.append(s"out-${event.key} ") }
+        on("click", EventRule.any.onlySelf) { _ => order.append("self ") }
+        on("click", EventRule.any.ignoreInside("button")) { _ => order.append("beside ") }
+        onWindow("click", EventRule.any.ignoreInside("p")) { event => order.append(s"window-${event.button} ") }
+        button("b") {
+          on("keydown", Keys("b").prevent) { event => order.append(s"in-${event.isPrevented} ") }
+          on("click", EventRule.any.oneAtATime) { _ => order.append("pay ") }
+        }
+      }
+    })
+    for {
+      _ <- shown(browser)
+      outer = browser.mirror.find("div").head
+      inner = browser.mirror.find("button").head
+      _     = browser.event(inner, "keydown", ""","key":"a"""")
+      _     = browser.event(inner, "keydown", ""","key":"b"""")
+      _     = browser.event(inner, "keydown", ""","key":"a","ctrl":1""")
+      keys  = order.toString
+      _     = order.clear()
+      _     = browser.click(outer, ""","button":0""")
+      _     = browser.click(inner, s""","button":0,"not":[[${browser.mirror.numberOf(outer)},"button"]]""")
+      _     = browser.click(inner, s""","button":0,"not":[[${browser.mirror.numberOf(outer)},"button"],[${browser.mirror.numberOf(inner)},""],[-${browser.mirror.numberOf(outer)},"p"]]""")
+      _     = browser.say(""""type":"click","alone":1""")
+    } yield {
+      assert(keys == "out-a in-true ")
+      assert(order.toString == "self beside window-0 pay window-0 window--1 ")
     }
   }
 

@@ -4,18 +4,19 @@ Pages of [Scala EE UI](https://github.com/anjunar/scala-ee-ui) that live on the 
 fast and readable without JavaScript. Then the browser connects over a WebSocket and takes over the markup that is there, and
 from then on it shows the page and tells what its user does. A handler runs on the server, next to the database. The
 application is one JVM project: it compiles nothing to JavaScript and has no REST interface for its own pages. The browser
-gets one ready-made program of 8 KB with gzip, the same for every application.
+gets one ready-made program of 9 KB with gzip, the same for every application.
 
 Scala EE Remote is a member of the [Scala EE family](https://docs.anjunar.com/en/start/family), Jakarta EE's concepts in
 Scala 3. The family's entry on GitHub, with a link to every library: [anjunar/scala-ee](https://github.com/anjunar/scala-ee)
 
-**This branch is the earlier Remote, restored.** The code is that of `scala-ee-ui-remote` in Scala EE UI at the commit
-[`84badb7`](https://github.com/anjunar/scala-ee-ui/tree/84badb779de367e9b5b4308d99ec068d2c26de33), unchanged. It is not
-published. `scala-ee-remote` 0.9.0 and `scala-ee-ui-remote` 1.2.0 on Maven Central are the other design, the one that is on
-`master`.
+**This branch is the earlier Remote, on today's Scala EE UI.** The code is that of `scala-ee-ui-remote` in Scala EE UI at the
+commit [`84badb7`](https://github.com/anjunar/scala-ee-ui/tree/84badb779de367e9b5b4308d99ec068d2c26de33), and has learned what
+Scala EE UI 1.2 says of events, sizes and history since. It is not published. `scala-ee-remote` 0.9.0 and `scala-ee-ui-remote`
+1.2.0 on Maven Central are the other design, the one that is on `master`.
 
-It builds with Scala EE UI at that same commit, which sbt fetches from GitHub: what it needs there, the sizes and positions
-of an element and the keys and defaults that a handler declares, was taken out again before UI 1.2.0.
+It builds with Scala EE UI as it will be in 1.3, at the commit that `build.sbt` names and sbt fetches from GitHub. Two small
+openings that it needs there are in no release yet. An application must not have `scala-ee-ui-remote` beside it: both have the
+same package and the same names of classes.
 
 ## A page
 
@@ -44,8 +45,8 @@ What to know:
 
 * **Work that waits goes into `later`.** A handler collects what it changes and must not wait meanwhile; Scala EE ORM
   refuses to load there. `RemoteUi.later { database.session(...) }` runs right after it and may.
-* **A default is prevented where the handler is declared**, `on("dragover", preventDefault = true)` and
-  `onKey("ArrowDown")`: when a handler on the server runs, the browser has long acted.
+* **A default is prevented where the handler is declared**, `on("dragover", EventRule.prevent)` and
+  `on("keydown", Keys("ArrowDown").prevent)`: when a handler on the server runs, the browser has long acted.
 * **A `Property` belongs to one page.** What several pages show together each reads for itself, best from a live query
   (`database.live`), which brings the news to each.
 * **Handlers are the server's interface.** Check in them what the user may do. `RemoteEndpoint.caller` says who is asking.

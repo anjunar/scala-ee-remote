@@ -4,11 +4,10 @@ import com.anjunar.scalaee.property.Subscription
 import com.anjunar.scalaee.ui.browser.{
   AsyncRenderContext,
   Engine,
-  EventDetails,
-  HostElement,
   HydrationSession,
   NodeParent,
-  RemoteWindow,
+  PageCookies,
+  PageHistory,
   RenderRoot,
   UiEvent
 }
@@ -242,14 +241,13 @@ private[remote] final class RemotePage(
       if (isShown && !isEnded && message.number == done + 1) {
         isInEvent = true
         message.values.foreach { (number, value) => tree.element(number).foreach(_.typed(value)) }
-        measure(message.sizes)
+        // One batch for all that the browser has looked at.
+        if (message.news.nonEmpty) environment.run("watch") {
+          message.news.foreach((number, told) => environment.run("watch")(tree.report(number, told)))
+        }
         message.url match {
           case Some(url) => environment.run("popstate")(root.moveTo(url))
-          case None      =>
-            tree.element(message.target).foreach { target =>
-              if (message.kind == "scroll") target.scrolled(message.details)
-              fire(message, target)
-            }
+          case None      => fire(message)
         }
         isInEvent = false
         done = message.number
@@ -257,24 +255,20 @@ private[remote] final class RemotePage(
       }
     }
 
-  /** What the elements measure by now: all of them know it before anybody hears of it, and what comes of it is one batch. */
-  private def measure(sizes: Vector[(Int, BrowserSize)]): Unit = {
-    val changed = sizes.flatMap((number, size) => tree.element(number).filter(_.resized(size)))
-    if (changed.nonEmpty) environment.run("size") {
-      changed.foreach(element => environment.run("size")(element.fire(RemoteElement.Size, new RemoteUiEvent(EventDetails.empty, element))))
-    }
-  }
-
-  /** The handlers of the element and of those around it, from the inside out, as in the browser's document. */
-  private def fire(message: BrowserEvent, target: RemoteElement): Unit = {
-    val event = new RemoteUiEvent(message.details, target)
-    var current: Option[RemoteElement] = Some(target)
+  /** The listeners of the element and of those around it, from the inside out, and then those at the window, as in the
+    * browser's document.
+    */
+  private def fire(message: BrowserEvent): Unit = {
+    val target                             = tree.element(message.target)
+    val event                              = new RemoteUiEvent(message, target.orNull)
+    var current: Option[RemoteElement]     = target
     while (current.nonEmpty && !event.isStopped) {
       val element = current.get
       current = if (message.bubbles) element.parentElement.collect { case above: RemoteElement => above } else None
-      if (element.listensTo(message.kind) && !element.isDisabled)
-        environment.run(message.kind)(element.fire(message.kind, event))
+      if (!element.isDisabled) environment.run(message.kind)(element.fire(event, isAtWindow = false))
     }
+    if (!event.isStopped && (message.bubbles || message.target == 0))
+      tree.atWindow.toVector.foreach(element => environment.run(message.kind)(element.fire(event, isAtWindow = true)))
   }
 }
 
@@ -287,47 +281,89 @@ private object RemotePage {
   private val MostSilence = 150.seconds
 }
 
-/** What a browser tells: an event at an element, or the address that Back or Forward led to; before it the values that its
-  * user changed since the last event, and the sizes that elements have by now.
+/** What a browser tells: an event at an element or, where `target` is 0, at the window, or the address that Back or
+  * Forward led to; before it the values that its user changed since the last event, and what it has looked at.
   */
 private[remote] final class BrowserEvent(
-    val number: Int,
-    val values: Vector[(Int, Any)],
-    val sizes: Vector[(Int, BrowserSize)],
-    val url: Option[String],
     val target: Int,
     val kind: String,
-    val bubbles: Boolean,
-    val details: EventDetails
+    val number: Int = 0,
+    val values: Vector[(Int, Any)] = Vector.empty,
+    val news: Vector[(Int, Vector[Double])] = Vector.empty,
+    val url: Option[String] = None,
+    val bubbles: Boolean = true,
+    val key: String = "",
+    val button: Int = -1,
+    val x: Double = 0,
+    val y: Double = 0,
+    val alt: Boolean = false,
+    val ctrl: Boolean = false,
+    val meta: Boolean = false,
+    val shift: Boolean = false,
+    val isRepeated: Boolean = false,
+    val isComposing: Boolean = false,
+    val detail: String = "",
+    val scrollTop: Double = 0,
+    val scrollLeft: Double = 0,
+    /** Where it is not for a listener for a reason that the browser alone knows: the number of the listening element, minus
+      * it for a listener at the window, with the selector that the event is inside of, or with none if the page has not
+      * answered the one before.
+      */
+    val refused: Vector[(Int, String)] = Vector.empty
 )
 
-private[remote] final class RemoteUiEvent(told: EventDetails, target: RemoteElement) extends UiEvent {
-  private var current = told
-  private var stopped = false
+/** An event on its way through the listeners, `reach` saying where it is. */
+private[remote] final class RemoteUiEvent(told: BrowserEvent, target: RemoteElement | Null) extends UiEvent {
+  private var listener: RemoteElement | Null = null
+  private var isAtWindow                     = false
+  private var prevented                      = false
+  private var stopped                        = false
 
-  def raw: Any                       = current
-  override def details: EventDetails = current
+  def name: String = told.kind
 
-  /** The browser acted long ago, and only the handlers after this one see it. A default that is to be prevented is
-    * declared (`EventDsl.on`).
+  def reach(element: RemoteElement, isAtWindow: Boolean): Unit = {
+    listener = element
+    this.isAtWindow = isAtWindow
+  }
+
+  /** There is none of the browser's here. */
+  def raw: Any = null
+
+  /** The browser acted long ago, and only the handlers after this one see it. A default that is to be prevented is declared
+    * by the listener's rule.
     */
-  def preventDefault(): Unit  = current = current.asHandled
+  def preventDefault(): Unit  = prevented = true
   def stopPropagation(): Unit = stopped = true
   def isStopped: Boolean      = stopped
 
-  override private[ui] def pathTo(element: HostElement): Option[Vector[HostElement]] = {
-    def up(current: HostElement, passed: Vector[HostElement]): Option[Vector[HostElement]] =
-      if (current eq element) Some(passed)
-      else
-        current match {
-          case inner: RemoteElement if inner.parentElement.nonEmpty => up(inner.parentElement.get, passed :+ inner)
-          case _                                                     => None
-        }
-    up(target, Vector.empty)
-  }
+  override def isPrevented: Boolean = prevented
+  override def key: String          = told.key
+  override def shift: Boolean       = told.shift
+  override def ctrl: Boolean        = told.ctrl
+  override def alt: Boolean         = told.alt
+  override def meta: Boolean        = told.meta
+  override def button: Int          = told.button
+  override def x: Double            = told.x
+  override def y: Double            = told.y
+  override def detail: String       = told.detail
+  override def scrollTop: Double    = told.scrollTop
+  override def scrollLeft: Double   = told.scrollLeft
+  override def value: String        = if (listener == null) "" else listener.nn.fieldValue
+  override def checked: Boolean     = listener != null && listener.nn.property[Any]("checked").contains(true)
+
+  override private[ui] def isComposing: Boolean                = told.isComposing
+  override private[ui] def isRepeated: Boolean                 = told.isRepeated
+  override private[ui] def isOnListener: Boolean               = if (isAtWindow) told.target == 0 else target eq listener
+  override private[ui] def isInside(selector: String): Boolean = isRefused(selector)
+
+  /** Whether the page had not answered the one before when this one happened. */
+  def isBusy: Boolean = isRefused("")
+
+  private def isRefused(why: String): Boolean =
+    told.refused.nonEmpty && told.refused.contains((if (isAtWindow) -listener.nn.number else listener.nn.number) -> why)
 }
 
-/** The place of a living page's root (16.2), and what the router asks of its browser (16.5). */
+/** The place of a living page's root (16.2), and what the router and the lists ask of its browser (16.5). */
 private[remote] final class RemoteRoot(tree: RemoteTree, initialUrl: String, initialCookies: String) extends AbstractComponent with RenderRoot {
   var asyncContext: Option[AsyncRenderContext] = None
 
@@ -336,21 +372,33 @@ private[remote] final class RemoteRoot(tree: RemoteTree, initialUrl: String, ini
 
   private[ui] def nodeParent: NodeParent                     = tree.root
   def isBrowser: Boolean                                     = false
+  override def isLive: Boolean                               = true
   private[ui] def hydrationSession: HydrationSession | Null  = null
   override private[ui] def createHostNode(): HostNode | Null = tree.root
 
   override def browserUrl: Option[String] = Some(url)
 
-  override private[ui] val remoteWindow: RemoteWindow = new RemoteWindow {
-    def push(next: String): Unit                     = { url = next; tree.pushUrl(next) }
-    def replace(next: String): Unit                  = { url = next; tree.replaceUrl(next) }
-    def scrollTo(fragment: Option[String]): Unit     = tree.scrollTo(fragment)
+  override private[ui] val history: PageHistory = new PageHistory {
+    def pushState(next: String): Unit    = { url = next; tree.pushUrl(next) }
+    def replaceState(next: String): Unit = { url = next; tree.replaceUrl(next) }
+    def back(next: String): Unit         = tree.leaveFor(next)
     def onPopState(listener: () => Unit): Subscription = {
       listeners += listener
       Subscription.onClose { listeners -= listener }
     }
-    def cookies: String               = initialCookies
-    def setCookie(text: String): Unit = tree.setCookie(text)
+    def afterPaint(body: () => Unit): Unit = tree.afterTurn(body)
+
+    /** While the page is made its browser shows the server's first answer, and has gone to its place in that. */
+    def scrollTo(fragment: Option[String]): Boolean = {
+      val isThere = fragment.forall(tree.hasId)
+      if (isThere && asyncContext.isEmpty) tree.scrollTo(fragment)
+      isThere
+    }
+  }
+
+  override private[ui] val cookies: PageCookies = new PageCookies {
+    def all: String             = initialCookies
+    def set(text: String): Unit = tree.setCookie(text)
   }
 
   /** Back or Forward in the browser, which is there already. */

@@ -53,7 +53,7 @@ class RemoteApplicationSpec extends AsyncFunSuite {
       assert(title(browser) == "Note 7")
       assert(browser.mirror.find("h1").head.textContent == "Note 7")
       assert(commands(browser).isEmpty)
-      assert(browser.mirror.find("a").head.listeners == "click/")
+      assert(browser.mirror.find("a").head.rules("click").size == 1)
       assert(browser.mirror.find("a").head.attribute("href") == "/")
     }
   }
@@ -103,7 +103,7 @@ class RemoteApplicationSpec extends AsyncFunSuite {
       tick    = browser.mirror.find("input").find(_.attribute("type") == "checkbox").get
       choice  = browser.mirror.find("select").head
       area    = browser.mirror.find("textarea").head
-      _       = assert(form.listeners.split(' ').exists(_.startsWith("submit")))
+      _       = assert(form.rules("submit").nonEmpty)
       _       = assert(tick.properties("checked") == true)
       _       = assert(choice.properties("value") == "work")
       _       = assert(area.properties("value") == "first\nsecond")

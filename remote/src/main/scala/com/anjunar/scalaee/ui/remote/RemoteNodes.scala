@@ -1,12 +1,24 @@
 package com.anjunar.scalaee.ui.remote
 
-import com.anjunar.scalaee.property.Subscription
-import com.anjunar.scalaee.ui.browser.{Engine, EventDetails, HostElement, HostMutationGuard, HostView, TextAreaContent, TextNode, UiEvent}
+import com.anjunar.scalaee.property.{ReadOnlyProperty, Subscription}
+import com.anjunar.scalaee.ui.browser.{
+  AnchorPlace,
+  ElementSize,
+  Engine,
+  EventRule,
+  HostElement,
+  HostMutationGuard,
+  TextAreaContent,
+  TextNode,
+  UiEvent,
+  Watch
+}
 import com.anjunar.scalaee.ui.component.HostNode
 import com.anjunar.scalaee.ui.html.{HeadEntry, HeadSink}
-import com.anjunar.scalaee.ui.ssr.{FewEntries, SsrCommentNode, SsrHostElement, SsrNode, SsrTextNode}
+import com.anjunar.scalaee.ui.ssr.{FewEntries, SsrHostElement, SsrNode, SsrTextNode}
 
 import scala.collection.mutable
+import scala.concurrent.{Future, Promise}
 
 // The third backend of the browser's components (16.2): string nodes, which know what a browser shows of them. A node
 // has a number once the browser has it; what changes on it from then on is noted, and the tree writes it as one message
@@ -19,6 +31,9 @@ private[remote] trait RemoteNode extends SsrNode {
 
   /** For the comparison of two orders of children (`RemoteTree`): this node's place in the old one. */
   private[remote] var place: Int = 0
+
+  /** A browser shows the tree and tells what its user does. */
+  override def isLive: Boolean = true
 }
 
 private[remote] final class RemoteText(initial: String, tree: RemoteTree) extends SsrTextNode(initial), RemoteNode {
@@ -41,7 +56,10 @@ private[remote] final class RemoteElement(name: String, tree: RemoteTree) extend
   private[remote] var changes: Changes | Null = null
 
   private val values    = new FewEntries[Any]
-  private val listeners = new FewEntries[Listeners]
+  private var listeners = Vector.empty[Listener]
+
+  /** What the browser looks after here. */
+  private[remote] var watches = List.empty[RemoteWatch]
 
   /** The changes to note something in, or `null` where the browser does not have this element. */
   private def noting: Changes | Null =
@@ -128,12 +146,18 @@ private[remote] final class RemoteElement(name: String, tree: RemoteTree) extend
         case text: String =>
           textAreaContent match {
             case Some(content: Content) => content.typed(text)
-            case _                      => values("value") = text
+            case _                      =>
+              values("value") = text
+              if (tagName.equalsIgnoreCase("select")) values("selectedIndex") = options.indexWhere(_.property[Any]("value").contains(text))
           }
         case truth: Boolean if tagName.equalsIgnoreCase("input") => values("checked") = truth
         case _                                                   => ()
       }
     }
+
+  private def options: Vector[RemoteElement] = childNodes.iterator.collect { case inner: RemoteElement =>
+    if (inner.tagName.equalsIgnoreCase("option")) Vector(inner) else inner.options
+  }.flatten.toVector
 
   /** Whether the browser would keep the user from this element: a message that says otherwise is not from our client. */
   private[remote] def isDisabled: Boolean = {
@@ -150,10 +174,7 @@ private[remote] final class RemoteElement(name: String, tree: RemoteTree) extend
   // ------------------------------------------------------------------------------------------------------- children
 
   override def insertBefore(child: HostNode, before: Option[HostNode]): Unit = {
-    child match {
-      case _: SsrCommentNode => ()
-      case _                 => noteChildren()
-    }
+    noteChildren()
     super.insertBefore(child, before)
   }
 
@@ -176,9 +197,10 @@ private[remote] final class RemoteElement(name: String, tree: RemoteTree) extend
     if (noted != null && noted.children == null) noted.children = shownChildren
   }
 
-  /** The children that a browser gets: the anchors of virtual components are the server's own business. */
-  private[remote] def shownChildren: Array[RemoteNode] =
-    childNodes.iterator.collect { case node: RemoteNode => node }.toArray
+  private[remote] def shownChildren: Array[RemoteNode] = childNodes.iterator.collect { case node: RemoteNode => node }.toArray
+
+  /** Nobody hydrates this tree: its components know where their nodes are. */
+  override private[ui] def usesComments: Boolean = false
 
   override private[ui] def newElement(tagName: String): HostElement = new RemoteElement(tagName, tree)
   override private[ui] def newText(text: String): TextNode          = new RemoteText(text, tree)
@@ -232,25 +254,28 @@ private[remote] final class RemoteElement(name: String, tree: RemoteTree) extend
 
   // --------------------------------------------------------------------------------------------------------- events
 
-  override def on(eventName: String)(handler: UiEvent => Unit): Subscription        = listen(eventName, handler, OnlyTold)
-  override def onInstead(eventName: String)(handler: UiEvent => Unit): Subscription = listen(eventName, handler, Instead)
-  override private[ui] def onFollow(handler: UiEvent => Unit): Subscription         = listen("click", handler, Follow)
+  override def on(eventName: String)(handler: UiEvent => Unit): Subscription = on(eventName, EventRule.any)(handler)
 
-  override def onKeys(keys: Seq[String])(handler: UiEvent => Unit): Subscription =
-    listen("keydown", event => if (EventDetails.isOneOf(keys, event.details)) handler(event), Instead, keys)
+  override def on(eventName: String, rule: EventRule | ReadOnlyProperty[EventRule])(handler: UiEvent => Unit): Subscription =
+    listen(new Listener(eventName, rule, handler, isAtWindow = false))
 
-  private def listen(eventName: String, handler: UiEvent => Unit, kind: Char, keys: Seq[String] = Nil): Subscription = {
-    require(eventName.nonEmpty && eventName.forall(c => c > ' ' && c != Instead && c != Follow && c != OnlyKeys), "not an event's name")
-    require(keys.forall(key => key.nonEmpty && key.forall(_ > ' ')), "not a key's name")
-    val entry = new Listener(handler, kind, keys)
-    listeners.getOrElseUpdate(eventName, new Listeners(1)) += entry
+  override def onWindow(eventName: String, rule: EventRule | ReadOnlyProperty[EventRule])(handler: UiEvent => Unit): Subscription = {
+    tree.atWindow += this
+    listen(new Listener(eventName, rule, handler, isAtWindow = true))
+  }
+
+  private def listen(listener: Listener): Subscription = {
+    listeners :+= listener
     noteListeners()
+    val changes = listener.rule match {
+      case rule: ReadOnlyProperty[?] => rule.onChange((_, _) => noteListeners())
+      case _                         => Subscription.empty
+    }
     Subscription.onClose {
-      listeners.get(eventName).foreach { all =>
-        all -= entry
-        if (all.isEmpty) listeners.remove(eventName)
-        noteListeners()
-      }
+      changes.close()
+      listeners = listeners.filterNot(_ eq listener)
+      if (!listeners.exists(_.isAtWindow)) tree.atWindow -= this
+      noteListeners()
     }
   }
 
@@ -259,68 +284,86 @@ private[remote] final class RemoteElement(name: String, tree: RemoteTree) extend
     if (noted != null) noted.listeners = true
   }
 
-  private[remote] def listensTo(eventName: String): Boolean = listeners.contains(eventName)
-
-  private[remote] def fire(eventName: String, event: UiEvent): Unit =
-    listeners.get(eventName).foreach(_.toArray.foreach(_.handler(event)))
-
-  override private[ui] def onKeydown(keys: Seq[String], onlyHere: Boolean)(handler: UiEvent => Unit): Subscription =
-    listen(
-      "keydown",
-      event => if (EventDetails.isOneOf(keys, event.details) && (!onlyHere || event.pathTo(this).exists(_.isEmpty))) handler(event),
-      Instead,
-      if (onlyHere) keys.map(key => s"$OnlyHere$key") else keys
-    )
-
-  override def focus(): Unit                                = tree.focus(this, isInPlace = false, isChosen = false)
-  override private[ui] def focusInPlace(isChosen: Boolean): Unit = tree.focus(this, isInPlace = true, isChosen)
-
-  // ---------------------------------------------------------------------------------------------- sizes and positions
-
-  private var measures: Measures | Null = null
-
-  private def measured: Measures = {
-    if (measures == null) measures = new Measures(this, tree)
-    measures.nn
+  /** Hands `event` to the listeners that want it: those of this element, or those that it has at the window. */
+  private[remote] def fire(event: RemoteUiEvent, isAtWindow: Boolean): Unit = {
+    event.reach(this, isAtWindow)
+    listeners.foreach { listener =>
+      if (listener.eventName == event.name && listener.isAtWindow == isAtWindow) {
+        val rule = listener.current
+        if (!rule.isOneAtATime || !event.isBusy) rule.at(this)(event)(listener.handler)
+      }
+    }
   }
 
-  override private[ui] def view: Option[HostView] = Some(measured)
-
-  override private[ui] def onResize(changed: () => Unit): Subscription = listen(Size, _ => changed(), OnlyTold)
-
-  override private[ui] def onFrame(task: () => Unit): Subscription = {
-    var isOff = false
-    tree.afterTurn(() => if (!isOff) task())
-    Subscription.onClose { isOff = true }
+  /** What an event says of the element that listens to it. */
+  private[remote] def fieldValue: String = property[Any]("value") match {
+    case Some(text: String) if isOneOf(tagName, Controls) => text
+    case _                                                => ""
   }
 
-  override private[ui] def tellScrollLeft(): Unit = { val _ = listen(ScrolledLeft, _ => (), OnlyTold) }
+  // ------------------------------------------------------------------------------------- what only a browser knows and can
 
-  /** The size the browser found, if it was asked for it. */
-  private[remote] def resized(size: BrowserSize): Boolean = {
-    val isAsked = listensTo(Size)
-    if (isAsked) measured.resized(size)
-    isAsked
+  override def focus(): Unit                                = tree.command("f", this)
+  override def selectText(): Unit                           = tree.command("f", this, ",1")
+  override def reveal(): Unit                               = tree.command("v", this)
+  override private[ui] def scrollTopTo(top: Double): Unit   = tree.command("m", this, s",$top,null")
+  override private[ui] def scrollLeftTo(left: Double): Unit = tree.command("m", this, s",null,$left")
+  override private[ui] def scrollTopTo(inner: HostElement): Unit = inner match {
+    case inner: RemoteElement => tree.command("v", inner, s",$number")
+    case _                    => ()
   }
 
-  private[remote] def scrolled(details: EventDetails): Unit =
-    if (listensTo("scroll")) measured.scrolled(details.scrollTop, details.scrollLeft)
+  override def onSize(handler: ElementSize => Unit): Subscription  = watch(Watch.Size, Nil, Nil)(told => handler(sizeOf(told)))
+  override def onVisible(handler: Boolean => Unit): Subscription   = watch(Watch.Visible, Nil, Nil)(told => handler(told(0) == 1))
+  override def measure(): Future[ElementSize]                      = {
+    val answer = Promise[ElementSize]()
+    ask(Watch.Size, Nil) { told => val _ = answer.trySuccess(sizeOf(told)) }
+    answer.future
+  }
+  private def sizeOf(told: Vector[Double]): ElementSize = new ElementSize(told(0), told(1), told(2), told(3))
+
+  /** The kinds that need the user's pointer or more than a look at the element are not here yet: nothing comes of them. */
+  override private[ui] def watch(kind: Int, others: List[HostElement], numbers: List[Double])(report: Vector[Double] => Unit): Subscription =
+    kind match {
+      case Watch.Anchor                      => stayAt(others.head, AnchorPlace.of(numbers), report)
+      case Watch.Window | Watch.NaturalWidth => Subscription.empty
+      case _                                 => tree.watch(kind, this :: others.collect { case element: RemoteElement => element }, report)
+    }
+
+  override private[ui] def ask(kind: Int, numbers: List[Double])(answer: Vector[Double] => Unit): Unit = {
+    var asked = Subscription.empty
+    asked = watch(kind, Nil, numbers) { told =>
+      asked.close()
+      answer(told)
+    }
+  }
+
+  /** The place of an overlay in CSS: the browser follows the anchor by itself. How wide the anchor is, it tells. */
+  private def stayAt(anchor: HostElement, place: AnchorPlace, report: Vector[Double] => Unit): Subscription = {
+    import AnchorPlace.Absent
+    if (anchor.style("anchor-name").isEmpty) anchor.setStyle("anchor-name", tree.nextName())
+    setStyle("position", "fixed")
+    setStyle("position-anchor", anchor.style("anchor-name").get)
+    // Within the window's edges, as far as the width is known.
+    val margin = s"${place.margin}px"
+    val shift  = s"${if (place.alignsEnd) -place.offsetX else place.offsetX}px"
+    val (side, other) = if (place.alignsEnd) ("right", "left") else ("left", "right")
+    val wanted        = s"calc(anchor($side) + $shift)"
+    setStyle(side, if (place.width == Absent) s"max($margin, $wanted)" else s"max($margin, min($wanted, calc(100vw - ${place.width + place.margin}px)))")
+    setStyle(other, "auto")
+    setStyle("top", s"calc(anchor(bottom) + ${place.offsetY}px)")
+    setStyle("bottom", "auto")
+    if (place.flips) setStyle("position-try-fallbacks", "flip-block")
+    if (place.width == Absent) setStyle("min-width", "anchor-size(width)") else setStyle("width", s"${place.width}px")
+    if (place.minWidth != Absent) setStyle("min-width", s"${place.minWidth}px")
+    if (place.maxHeight != Absent) setStyle("max-height", s"${place.maxHeight}px")
+    if (place.width == Absent) anchor.onSize(size => report(Vector(size.width))) else Subscription.empty
+  }
 
   // -------------------------------------------------------------------------------------------------------- writing
 
-  /** The events' names with what the browser does about each, `click/ submit! input`. Where only some keys matter, or
-    * only some are taken from the browser, they come after the name, with a tab before each.
-    */
-  private[remote] def listenerNames: String =
-    listeners.iterator.map { (name, all) =>
-      val (forKeys, forAll) = all.partition(_.keys.nonEmpty)
-      val mark =
-        if (forAll.exists(_.kind == Instead)) Instead
-        else if (forAll.exists(_.kind == Follow)) Follow
-        else if (forAll.nonEmpty) ""
-        else OnlyKeys
-      s"$name$mark${forKeys.iterator.flatMap(_.keys).distinct.map(key => s"$KeyBefore$key").mkString}"
-    }.mkString(" ")
+  /** What the browser is to know of the listeners, each as JSON. */
+  private[remote] def shownListeners: Vector[String] = listeners.map(_.written).filter(_.nonEmpty).distinct
 
   /** The properties that a browser's new element does not have by itself, by name. */
   private[remote] def shownProperties: Vector[(String, Any)] = textAreaContent match {
@@ -349,23 +392,43 @@ private[remote] object RemoteElement {
     val properties                         = mutable.LinkedHashSet.empty[String]
   }
 
-  final class Listener(val handler: UiEvent => Unit, val kind: Char, val keys: Seq[String])
-  type Listeners = mutable.ArrayBuffer[Listener]
+  final class Listener(
+      val eventName: String,
+      val rule: EventRule | ReadOnlyProperty[EventRule],
+      val handler: UiEvent => Unit,
+      val isAtWindow: Boolean
+  ) {
 
-  // How the browser treats a listened event beside telling it: nothing more, its default prevented, a link followed by
-  // the application where it leads to a page of its own; or not even told, except for the keys that follow.
-  final val OnlyTold  = ' '
-  final val Instead   = '!'
-  final val Follow    = '/'
-  final val OnlyKeys  = '?'
-  final val KeyBefore = '\t'
-  // Before a key that counts only where the element itself has the focus.
-  final val OnlyHere  = '.'
+    /** The rule that holds now. A form is sent to the page alone, and once until that has answered. */
+    def current: EventRule = {
+      val now = EventRule.now(rule)
+      if (eventName == "submit") now.prevent.oneAtATime else now
+    }
 
-  // What the browser is to do that is no event of its own: to tell the element's size, and to keep in a CSS variable how
-  // far the scroller in it is scrolled.
-  final val Size         = "#size"
-  final val ScrolledLeft = "#left"
+    /** `[name, flags, keys, ignored]`, shorter where the rest is empty, and the name alone where all of it is; nothing at
+      * all of a listener that wants nothing. What a run of events comes down to is left to the page.
+      */
+    def written: String = {
+      val now   = current
+      val flags = now.flags & ~(EventRule.Debounce | EventRule.Throttle) | (if (isAtWindow) AtWindow else 0)
+      val out   = new JsonText
+      if (now.isNever) ""
+      else if (flags == 0 && now.keys.isEmpty && now.ignored.isEmpty) out.string(eventName).toString
+      else {
+        out.raw('[').string(eventName).raw(',').number(flags)
+        if (now.keys.nonEmpty || now.ignored.nonEmpty) {
+          out.raw(",[")
+          now.keys.zipWithIndex.foreach { (key, i) => if (i > 0) out.raw(','); out.string(key) }
+          out.raw(']')
+        }
+        if (now.ignored.nonEmpty) out.raw(',').string(now.ignored)
+        out.raw(']').toString
+      }
+    }
+  }
+
+  /** Beside the flags of an `EventRule`: the listener is at the window. */
+  final val AtWindow = 1 << 20
 
   private val Controls      = Array("input", "textarea", "select")
   private val CanBeDisabled = Array("button", "input", "textarea", "select", "option", "optgroup", "fieldset")
@@ -384,87 +447,11 @@ private[remote] object RemoteElement {
   }
 }
 
-/** What the browser of `element` told of its size and its scroll position, and where it is to be scrolled. */
-private[remote] final class Measures(element: RemoteElement, tree: RemoteTree) extends HostView {
-  private var size     = BrowserSize.none
-  private var top      = 0.0
-  private var left     = 0.0
+/** Something that the browser looks after at `elements` and tells of, see `Watch`. */
+private[remote] final class RemoteWatch(val number: Int, val kind: Int, val elements: List[RemoteElement], val report: Vector[Double] => Unit) {
 
-  // What the browser is to do about it at the end of the turn: to scroll there, or down by that much.
-  private var isQueued              = false
-  private var nextTop: Option[Any]  = None
-  private var nextLeft: Option[Any] = None
-  private var further               = 0.0
-
-  def clientWidth: Double  = size.clientWidth
-  def clientHeight: Double = size.clientHeight
-  def offsetHeight: Double = math.rint(size.height)
-  def exactHeight: Double  = size.height
-  def scrollTop: Double    = top
-  def scrollLeft: Double   = left
-
-  def resized(size: BrowserSize): Unit = this.size = size
-
-  def scrolled(top: Double, left: Double): Unit = {
-    this.top = position(top)
-    this.left = position(left)
-  }
-
-  def scrollTop_=(value: Double): Unit = {
-    val next = position(value)
-    if (next != top || further != 0) {
-      top = next
-      nextTop = Some(next)
-      further = 0
-      queue()
-    }
-  }
-
-  def scrollLeft_=(value: Double): Unit = {
-    val next = position(value)
-    if (next != left) {
-      left = next
-      nextLeft = Some(next)
-      queue()
-    }
-  }
-
-  def keepPlace(position: Double, change: Double): Unit = {
-    top = this.position(position)
-    if (nextTop.nonEmpty) nextTop = Some(top) else further += change
-    queue()
-  }
-
-  private def position(value: Double): Double = if (value > 0) math.min(value, 1e9) else 0
-
-  private def queue(): Unit =
-    if (!isQueued) {
-      isQueued = true
-      tree.scroll(element) { () =>
-        val out = new JsonText().value(nextTop.orNull).raw(',').value(nextLeft.orNull)
-        if (further != 0) out.raw(',').value(further)
-        isQueued = false
-        nextTop = None
-        nextLeft = None
-        further = 0
-        out.toString
-      }
-    }
-}
-
-/** An element's room for its content and its height with borders, as a browser tells them, in pixels. */
-private[remote] final class BrowserSize private (val clientWidth: Double, val clientHeight: Double, val height: Double)
-
-private[remote] object BrowserSize {
-  val none: BrowserSize = new BrowserSize(0, 0, 0)
-
-  /** A page makes as many rows as fit into what it is told: no more than a wall of screens has. */
-  private val MostPixels = 10_000.0
-
-  def of(clientWidth: Double, clientHeight: Double, height: Double): BrowserSize =
-    new BrowserSize(within(clientWidth), within(clientHeight), within(height))
-
-  private def within(value: Double): Double = if (value > 0) math.min(value, MostPixels) else 0
+  /** What the browser calls the elements it looks at; empty while it does not. */
+  private[remote] var shownAt = List.empty[Int]
 }
 
 /** The document head of a living tree, by the entries' keys as the browser's (`BrowserHeadSink`): an element whose entry

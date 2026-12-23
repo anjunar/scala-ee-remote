@@ -7,10 +7,10 @@
 //   remote-client  the browser's program (16.4), the same for every application. Not published by itself.
 //   browser-tests  the pages of the Playwright suite in npm/browser-tests. Not published.
 //
-// The code is that of scala-ee-ui-remote as it was in Scala EE UI at the commit below. It uses what Scala EE UI has at
-// that commit and in no release: sizes and positions of a host element, keys and defaults that are declared with the
-// handler. So this build compiles Scala EE UI from its repository, at exactly that commit, and publishes nothing yet: an
-// artifact would name a version of Scala EE UI that does not exist.
+// The code came from Scala EE UI, where it was scala-ee-ui-remote up to 84badb7. It stands on what Scala EE UI will be in
+// 1.3: two openings that it needs there, the nodes of a server render and the cookies of the browser that shows a tree, are
+// in no release yet. So this build compiles Scala EE UI from its repository, at exactly the commit below, and publishes
+// nothing yet: an artifact would name a version of Scala EE UI that does not exist.
 //
 // Checks
 //   remote/testFull remoteJS/testFull   the page's end, on the JVM and on Node.js
@@ -52,8 +52,8 @@ lazy val scalajsDomV     = "2.8.1"
 lazy val scalajsLibraryV = "1.23.0"
 lazy val scalatestV      = "3.2.19"
 
-/** Scala EE UI at the last commit that had this code; the next one, 1c638ae, took it out and changed what it stood on. */
-lazy val uiCommit = "84badb779de367e9b5b4308d99ec068d2c26de33"
+/** Scala EE UI with its islands and with the two openings, 1.3.0-SNAPSHOT. */
+lazy val uiCommit = "3dc0ec30245ae1adbe2b73a90e1073ddda9e9fe4"
 def ui(module: String): ProjectRef = ProjectRef(uri(s"https://github.com/anjunar/scala-ee-ui.git#$uiCommit"), module)
 
 // Reflection's api and runtime have to be of one release on every class path (its check F1).
@@ -67,18 +67,26 @@ lazy val notPublished = Seq(publish / skip := true)
 /** The browser's program (16.4). */
 lazy val remoteClient = project
   .in(file("remote-client"))
+  // For the constants of EventRule and Watch, which the compiler writes into the program: nothing of the module is linked.
+  .dependsOn(ui("browserJS") % Provided)
   .enablePlugins(ScalaJSPlugin)
   .settings(
     name := "scala-ee-remote-client",
     notPublished,
     libraryDependencies += "org.scala-js" %% "scalajs-dom" % scalajsDomV,
     scalaJSUseMainModuleInitializer := true,
-    // 6 to 7 KB compressed instead of 16. Scala.js gives the Closure compiler up some day; whatever minifies then can stand here.
+    // 8 to 9 KB compressed instead of 16. Scala.js gives the Closure compiler up some day; whatever minifies then can stand here.
     Compile / fullLinkJS / scalaJSLinkerConfig ~= closureCompiled
   )
 @scala.annotation.nowarn("cat=deprecation")
 def closureCompiled(config: org.scalajs.linker.interface.StandardConfig): org.scalajs.linker.interface.StandardConfig =
   config.withClosureCompiler(true)
+
+/** Scala EE UI's probe for Tier 1, compiled with the tests here: the module that has it brings Scala EE UI's own `remote`
+  * along, another design with the same package and the same names of classes as this one.
+  */
+def tier1Probe(sources: File): Seq[File] =
+  Seq("browser/conformance/BrowserProbe.scala", "ssr/conformance/StringProbe.scala").map(sources / "main" / "scala" / "com" / "anjunar" / "scalaee" / "ui" / _)
 
 /** Both rows of `remote`: the same sources, and the browser's program as one of them, a string that every platform has
   * without reading a file.
@@ -94,6 +102,7 @@ def remoteRow(platform: String): Seq[Setting[?]] = Def.settings(
     "com.anjunar"   %% "scala-ee-websocket-api" % webSocketV,
     "org.scalatest" %% "scalatest"              % scalatestV % Test
   ),
+  Test / unmanagedSources ++= tier1Probe((ui("browser-conformance") / sourceDirectory).value),
   Compile / sourceGenerators += Def.task {
     val _      = (remoteClient / Compile / fullLinkJS).value
     val linked = (remoteClient / Compile / fullLinkJS / scalaJSLinkerOutputDirectory).value / "main.js"
@@ -104,7 +113,7 @@ def remoteRow(platform: String): Seq[Setting[?]] = Def.settings(
 /** The pages (16). */
 lazy val remote = project
   .in(file("remote"))
-  .dependsOn(ui("ssr"), ui("browser-testkit") % Test, ui("browser-forms") % Test, ui("browser-router") % Test, ui("browser-conformance") % Test)
+  .dependsOn(ui("ssr"), ui("browser-testkit") % Test, ui("browser-forms") % Test, ui("browser-router") % Test, ui("testkit") % Test)
   .enablePlugins(ScalaEeReflectionPlugin)
   .settings(
     remoteRow("scala-jvm"),
@@ -119,7 +128,7 @@ lazy val remote = project
 /** The pages on Scala.js, for the browser tests. */
 lazy val remoteJS = project
   .in(file("remote/js"))
-  .dependsOn(ui("ssrJS"), ui("browser-testkitJS") % Test, ui("browser-formsJS") % Test, ui("browser-routerJS") % Test, ui("browser-conformanceJS") % Test)
+  .dependsOn(ui("ssrJS"), ui("browser-testkitJS") % Test, ui("browser-formsJS") % Test, ui("browser-routerJS") % Test, ui("testkitJS") % Test)
   .enablePlugins(ScalaJSPlugin, ScalaEeReflectionPlugin)
   .settings(remoteRow("scala-js"))
 

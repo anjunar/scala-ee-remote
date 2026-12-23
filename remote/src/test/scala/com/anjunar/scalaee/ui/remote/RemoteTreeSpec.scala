@@ -1,7 +1,7 @@
 package com.anjunar.scalaee.ui.remote
 
-import com.anjunar.scalaee.ui.browser.Engine
-import com.anjunar.scalaee.ui.ssr.SsrCommentNode
+import com.anjunar.scalaee.property.Property
+import com.anjunar.scalaee.ui.browser.{Engine, EventRule, Keys, PrimaryClick, Watch}
 import org.scalatest.funsuite.AnyFunSuite
 
 import scala.util.Random
@@ -62,21 +62,101 @@ class RemoteTreeSpec extends AnyFunSuite {
     val out = new JsonText
     pair.tree.writeAll(out)
 
-    assert(out.toString == """[["p",0,[["a",{"href":"/x"},["on \"it\"\n"],0,0,"click"],["input",0,0,{"color":"red"},{"value":"ä""" + "\u2028" + """"}]]]]""")
+    assert(out.toString == """[["p",0,[["a",{"href":"/x"},["on \"it\"\n"],0,0,["click"]],["input",0,0,{"color":"red"},{"value":"ä""" + "\u2028" + """"}]]]]""")
   }
 
   test("listeners are written with what the browser is to do about them") {
     val field = (new Pair).element("input")
     field.on("input")(_ => ())
-    field.onInstead("drop")(_ => ())
-    val enter = field.onKeys(Seq("Enter", "Shift+Tab"))(_ => ())
-    assert(field.listenerNames == "input drop! keydown?\tEnter\tShift+Tab")
-    val all = field.on("keydown")(_ => ())
-    assert(field.listenerNames == "input drop! keydown\tEnter\tShift+Tab")
+    field.on("drop", EventRule.prevent)(_ => ())
+    val enter = field.on("keydown", Keys("Enter", " ").plain.ignoreInside("a"))(_ => ())
+    assert(field.shownListeners.mkString(",") == """"input",["drop",32],["keydown",1,["Enter"," "],"a"]""")
+    val all = List.fill(2)(field.on("keydown")(_ => ()))
+    assert(field.shownListeners.mkString(",") == """"input",["drop",32],["keydown",1,["Enter"," "],"a"],"keydown"""")
     enter.close()
-    assert(field.listenerNames == "input drop! keydown")
-    all.close()
-    assert(field.listenerNames == "input drop!")
+    all.foreach(_.close())
+    // How often, is the page's own business; that a form is sent to the page and only once at a time, is said for it.
+    val click = field.on("click", PrimaryClick.ignoreInside("b"))(_ => ())
+    field.on("submit")(_ => ())
+    assert(field.shownListeners.mkString(",") == """"input",["drop",32],["click",2,[],"b"],["submit",2080]""")
+    click.close()
+  }
+
+  test("what was said of a listener once is not said again") {
+    val pair = new Pair
+    def row  = {
+      val made = pair.element("li")
+      made.on("click", EventRule.any.ignoreInside("button"))(_ => ())
+      made
+    }
+    pair.tree.root.insertBefore(row, None)
+    pair.show()
+    val another = row
+    another.on("keydown")(_ => ())
+    pair.tree.root.insertBefore(another, None)
+    pair.tree.root.insertBefore(row, None)
+    assert(pair.update() == """["+",1,0,[["li",0,0,0,0,[0,"keydown"]],["li",0,0,0,0,[0]]]]""")
+  }
+
+  test("a rule that changes is told again, and a listener that wants nothing is not told of") {
+    val pair  = new Pair
+    val box   = pair.element("div")
+    val rule  = Property(EventRule.never)
+    val keeps = box.on("keydown", rule)(_ => ())
+    pair.tree.root.insertBefore(box, None)
+    pair.show()
+    assert(pair.mirror.find("div").head.listeners.isEmpty)
+    rule.set(Keys("Escape"))
+    assert(pair.update() == """["l",2,[["keydown",0,["Escape"]]]]""")
+    val blurs = box.onWindow("blur", EventRule.any)(_ => ())
+    assert(pair.update() == s"""["l",2,[0,["blur",${RemoteElement.AtWindow}]]]""")
+    assert(pair.tree.atWindow.toSeq == Seq(box))
+    keeps.close()
+    blurs.close()
+    assert(pair.update() == """["l",2,[]]""")
+    assert(pair.tree.atWindow.isEmpty)
+    rule.set(EventRule.any)
+    assert(pair.update() == "")
+  }
+
+  test("a browser looks at elements while it has them and somebody wants to know") {
+    val pair = new Pair
+    val box  = pair.element("div")
+    val rows = pair.element("ul")
+    val list = pair.element("div", rows)
+    val told = scala.collection.mutable.ArrayBuffer.empty[String]
+    box.onSize(size => told += size.toString)
+    pair.tree.root.insertBefore(box, None)
+    pair.show()
+    val out = new JsonText
+    pair.tree.writeCommands(out, more = false)
+    assert(out.toString == s"""["w",1,${Watch.Size},2]""")
+
+    val viewport = list.watch(Watch.Viewport, List(rows), Nil)(found => told += found.mkString(" "))
+    assert(pair.update() == "")
+    pair.tree.root.insertBefore(list, None)
+    assert(pair.update().endsWith(s""",["w",2,${Watch.Viewport},3,4]"""))
+    pair.tree.report(1, Vector(1, 2, 3, 4))
+    pair.tree.report(2, Vector(1, 2, 3, 4, -1))
+    // What no watch asks for, and what is none of its answers.
+    pair.tree.report(1, Vector(1, 2))
+    pair.tree.report(7, Vector(1))
+    assert(told.size == 2 && told(1).split(' ').length == 5)
+
+    // It goes and comes back as another element of the browser's.
+    pair.tree.root.removeChild(list)
+    assert(pair.update() == """["-",3],["w",2]""")
+    pair.tree.root.insertBefore(list, None)
+    assert(pair.update().endsWith(s""",["w",2,${Watch.Viewport},5,6]"""))
+    viewport.close()
+    assert(pair.update() == """["w",2]""")
+
+    var asked = 0
+    box.ask(Watch.Visible, Nil)(_ => asked += 1)
+    assert(pair.update() == s"""["w",3,${Watch.Visible},2]""")
+    pair.tree.report(3, Vector(1))
+    pair.tree.report(3, Vector(0))
+    assert(asked == 1 && pair.update() == """["w",3]""")
   }
 
   test("half a surrogate pair is escaped, a whole one is not") {
@@ -193,20 +273,6 @@ class RemoteTreeSpec extends AnyFunSuite {
     text.setText("c")
 
     assert(pair.update().endsWith(""","c"]"""))
-  }
-
-  test("the anchors of virtual components are not the browser's business") {
-    val pair = new Pair
-    val list = pair.element("ul")
-    pair.tree.root.insertBefore(list, None)
-    pair.show()
-
-    val end = new SsrCommentNode("end")
-    list.insertBefore(new SsrCommentNode("start"), None)
-    list.insertBefore(end, None)
-    assert(pair.update() == "")
-    list.insertBefore(pair.element("li"), Some(end))
-    assert(pair.update() == """["+",2,0,[["li"]]]""")
   }
 
   test("clearing and filling an element again leaves the browser with what is there") {

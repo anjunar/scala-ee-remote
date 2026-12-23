@@ -1,5 +1,6 @@
 package com.anjunar.scalaee.ui.remote.client
 
+import com.anjunar.scalaee.ui.browser.{EventRule, Watch}
 import org.scalajs.dom
 
 import scala.scalajs.js
@@ -60,17 +61,38 @@ final class RemoteClient(
   private val pending = new Native.Map[String, Event]
   private val waiting = new Native.Map[String, Int]
 
-  // The elements that have another size than the server knows, with their new height. The server asks for them by name
-  // (`#size`), and hears of all that changed at a time as one event.
-  private val resized  = new Native.Map[dom.Element, Double]
-  private val observer = new dom.ResizeObserver((entries, _) => {
+  // What the server said of listeners, in the order in which both sides count it, and the elements that listen at the window.
+  private val rules    = js.Array[Rule]()
+  private val atWindow = new Native.Set[dom.Node]
+
+  // What the server wants to be looked after, by its number, and what there is to tell of it: all that changed at a time
+  // is one event.
+  private val watches = new Native.Map[Int, Looking]
+  private val news    = new Native.Map[Int, js.Array[Double]]
+  private val sizes   = new dom.ResizeObserver((entries, _) => {
     each(entries) { entry =>
-      resized.set(entry.target, entry.asInstanceOf[js.Dynamic].borderBoxSize.asInstanceOf[js.Array[js.Dynamic]](0).blockSize.asInstanceOf[Double])
+      each(watching(entry.target)) { looking =>
+        if (looking.kind != Watch.Visible) {
+          if (looking.kind == Watch.Viewport) stay(looking)
+          val element = looking.nodes(0)
+          val shown   = element.getBoundingClientRect()
+          report(looking, js.Array(exact(shown.width), exact(shown.height), element.clientWidth, element.clientHeight))
+        }
+      }
     }
     // What was not shown until now had no place to tell.
     each(entries)(entry => tellPlace(entry.target))
-    if (resized.size > 0) tellNewest("#size", js.Dynamic.literal("type" -> "#size").asInstanceOf[Event])
+    tellNews()
   })
+  private val sights = new dom.IntersectionObserver(
+    (entries, _) => {
+      each(entries) { entry =>
+        each(watching(entry.target))(looking => if (looking.kind == Watch.Visible) report(looking, js.Array(if (entry.isIntersecting) 1 else 0)))
+      }
+      tellNews()
+    },
+    new dom.IntersectionObserverInit {}
+  )
 
   // Where Back or Forward led to: the scroll position to restore once event `backAt` is done.
   private var backAt = 0
@@ -78,17 +100,15 @@ final class RemoteClient(
 
   def start(): Unit = {
     val changed: js.Function1[dom.Event, Unit] = event => noteTyped(event.target)
-    document.addEventListener("input", changed, true)
-    document.addEventListener("change", changed, true)
+    window.addEventListener("input", changed, true)
+    window.addEventListener("change", changed, true)
     // What was typed before this program ran, or what the browser filled in.
     each(controls())(control => if (isEdited(control)) of(control).edited = true)
 
     window.addEventListener("popstate", (event: dom.PopStateEvent) => {
       if (token != "") {
         val state = event.state.asInstanceOf[js.Dynamic]
-        tell(js.Dynamic.literal(url = here).asInstanceOf[Event])
-        backAt = said
-        backTo = if (state != null && !js.isUndefined(state.y)) state.y.asInstanceOf[Double] else -1
+        moved(if (state != null && !js.isUndefined(state.y)) state.y.asInstanceOf[Double] else -1)
       }
     })
     window.addEventListener("pagehide", (_: dom.Event) => {
@@ -103,6 +123,13 @@ final class RemoteClient(
     window.addEventListener("online", (_: dom.Event) => if (!isUp) come())
     window.setInterval(() => tick(), PingEvery)
     come()
+  }
+
+  /** The browser is at another address of the page's, whose place is `y`, or not known. */
+  private def moved(y: Double): Unit = {
+    tell(js.Dynamic.literal(url = here).asInstanceOf[Event])
+    backAt = said
+    backTo = y
   }
 
   private def here: String = {
@@ -261,8 +288,9 @@ final class RemoteClient(
       edits.set(name, if (!edits.has(name) && isTrue(of(control).edited)) new Edit(valueOf(control), selection(control)) else null)
     }
     nodes.forEach { (node, _) =>
-      of(node).kinds = js.undefined
+      of(node).rules = js.undefined
       of(node).place = js.undefined
+      of(node).watching = js.undefined
     }
     nodes = new Native.Map[Int, dom.Node]
     last = 0
@@ -270,13 +298,27 @@ final class RemoteClient(
     done = 0
     undone.length = 0
     typed.clear()
-    observer.disconnect()
-    resized.clear()
+    sizes.disconnect()
+    sights.disconnect()
+    watches.clear()
+    news.clear()
+    atWindow.clear()
+    rules.length = 0
     waiting.clear()
     pending.clear()
     backAt = 0
     number(container)
+    // What the user has scrolled is where it was, though what is in it may be other rows by now.
+    val places = js.Array[js.Function0[Unit]]()
+    each(listed[dom.Element](container.asInstanceOf[dom.Element].querySelectorAll("*"))) { element =>
+      val place = placeOf(element)
+      if (place(0) != 0 || place(1) != 0) places.push { () =>
+        element.scrollTop = place(0)
+        element.scrollLeft = place(1)
+      }
+    }
     takeChildren(container, tree)
+    each(places)(goBack => goBack())
   }
 
   private def number(node: dom.Node): Unit = {
@@ -374,7 +416,7 @@ final class RemoteClient(
         else if (!has(properties, "value") && element.nodeName != "SELECT") control.value = control.defaultValue
         of(element).edited = false
       }
-      listen(element, if (part.length > 5) part(5).asInstanceOf[String] else "")
+      listen(element, part(5))
     }
   }
 
@@ -393,7 +435,7 @@ final class RemoteClient(
         if (part.length > 2 && !strictEquals(part(2), 0)) each(part(2).asInstanceOf[js.Array[js.Any]])(child => element.appendChild(make(child)))
         setStyles(element, dictionary[String](part, 3))
         setProperties(element, dictionary[js.Any](part, 4), isNew = true)
-        if (part.length > 5) listen(element, part(5).asInstanceOf[String])
+        if (part.length > 5) listen(element, part(5))
         element
     }
 
@@ -414,16 +456,39 @@ final class RemoteClient(
     if (kind == "u" || kind == "r") {
       val url = operation(1).asInstanceOf[String]
       if (kind == "u") {
-        window.history.replaceState(js.Dynamic.literal(y = scrolled), "")
-        window.history.pushState(null, "", url)
+        window.history.replaceState(js.Dynamic.literal(y = scrolled, from = cameFrom), "")
+        window.history.pushState(js.Dynamic.literal(from = here), "", url)
       } else window.history.replaceState(window.history.state, "", url)
+    } else if (kind == "b") {
+      // To the entry that this one was made from, if that is the page that is wanted.
+      val url = operation(1).asInstanceOf[String]
+      if (js.typeOf(cameFrom) == "string" && isPage(cameFrom.asInstanceOf[String], url)) window.history.back()
+      else {
+        window.history.replaceState(window.history.state, "", url)
+        moved(0)
+      }
     } else if (kind == "y") {
       val id     = operation(1).asInstanceOf[String]
       val target = if (id == "") null else document.getElementById(id)
       if (target != null) target.scrollIntoView()
       else if (id == "") window.scrollTo(0, 0)
     } else if (kind == "c") document.cookie = operation(1).asInstanceOf[String]
-    else if (kind == "-") {
+    else if (kind == "w") {
+      val number = operation(1).asInstanceOf[Int]
+      if (watches.has(number)) endWatch(known(watches.get(number)))
+      if (operation.length > 2) {
+        val looking = new Looking(
+          number, operation(2).asInstanceOf[Int], mapped(operation.asInstanceOf[js.Dynamic].slice(3))((at: Int) => known(nodes.get(at)).asInstanceOf[dom.HTMLElement])
+        )
+        watches.set(number, looking)
+        each(looking.nodes) { node =>
+          of(node).watching = watching(node).concat(js.Array(looking))
+          // One that is looked at already is told once more.
+          if (looking.kind == Watch.Visible) sights.observe(node) else if (looking.kind != Watch.Columns) sizes.observe(node)
+        }
+        alignHeader(looking)
+      }
+    } else if (kind == "-") {
       var i = 1
       while (i < operation.length) {
         val node = known(nodes.get(operation(i).asInstanceOf[Int]))
@@ -442,24 +507,39 @@ final class RemoteClient(
         if (kind == "a") setAttributes(element, dictionary[String](operation, 2))
         else if (kind == "s") setStyles(element, dictionary[String](operation, 2))
         else if (kind == "p") setProperties(element, dictionary[js.Any](operation, 2), isNew = false)
-        else if (kind == "l") listen(element, operation(2).asInstanceOf[String])
+        else if (kind == "l") listen(element, operation(2))
         else if (kind == "m") scroll(element, operation)
+        else if (kind == "v") {
+          if (operation.length > 2) {
+            val around = known(nodes.get(operation(2).asInstanceOf[Int])).asInstanceOf[dom.Element]
+            around.scrollTop += element.getBoundingClientRect().top - around.getBoundingClientRect().top
+          } else element.asInstanceOf[js.Dynamic].scrollIntoView(js.Dynamic.literal(block = "nearest", inline = "nearest"))
+        }
         else if (kind == "f") {
-          val how = operation(2)
-          element.asInstanceOf[js.Dynamic].focus(js.Dynamic.literal(preventScroll = isDefined(how)))
-          if (strictEquals(how, 2)) element.asInstanceOf[js.Dynamic].select()
+          element.asInstanceOf[js.Dynamic].focus(js.Dynamic.literal(preventScroll = true))
+          if (operation.length > 2) element.asInstanceOf[js.Dynamic].select()
         }
       }
     }
   }
 
-  /** Scrolls where the server wants: to a place, or further by what has grown above it. It hears of the place if the
-    * element is not where it thinks.
-    */
+  private def cameFrom: js.Any = {
+    val state = window.history.state.asInstanceOf[js.Dynamic]
+    if (state == null) null else state.from
+  }
+
+  /** A place on a page is no other page, and a query matters only where `wanted` has one: `PageHistory.isPage`. */
+  private def isPage(from: String, wanted: String): Boolean = {
+    val shown = from.jsSplit("#")(0)
+    val asked = wanted.jsSplit("#")(0)
+    shown == asked || asked.indexOf("?") < 0 && shown.jsSplit("?")(0) == asked
+  }
+
+  /** Scrolls where the server wants. It hears of the place if the element is not where it thinks. */
   private def scroll(element: dom.Element, operation: js.Array[js.Any]): Unit = {
     def wanted(i: Int, now: Double): Double = if (operation(i) == null) now else operation(i).asInstanceOf[Double]
     val before = placeOf(element)
-    val top    = if (operation.length > 4) before(0) + operation(4).asInstanceOf[Double] else wanted(2, before(0))
+    val top    = wanted(2, before(0))
     val left   = wanted(3, before(1))
     element.scrollTop = top
     element.scrollLeft = left
@@ -494,9 +574,8 @@ final class RemoteClient(
 
   private def forget(node: dom.Node): Unit = {
     if (isNumbered(node)) nodes.delete(numberOf(node))
-    if (hears(node, "#size")) observer.unobserve(node.asInstanceOf[dom.Element])
     typed.delete(node.asInstanceOf[dom.Element])
-    resized.delete(node.asInstanceOf[dom.Element])
+    atWindow.delete(node)
     var child = node.firstChild
     while (child != null) {
       forget(child)
@@ -624,67 +703,118 @@ final class RemoteClient(
       case _ => ()
     }
 
-  /** One listener for each type at the document, which sees every event before anything else does. */
-  private def listen(element: dom.Element, names: String): Unit = {
-    val kinds = new Native.Map[String, js.Array[String]]
-    each(names.jsSplit(" ")) { name =>
-      if (name != "") {
-        val what = name.jsSplit("\t")
-        val kind = if (markOf(what) == "") what(0) else what(0).substring(0, what(0).length - 1)
-        kinds.set(kind, what)
-        if (kind == "#size" && !hears(element, kind)) observer.observe(element)
-        if (!kind.startsWith("#") && !listened.has(kind)) {
-          listened.add(kind)
-          // Not passive, as a wheel's or a touch's would be at the document by default: it may prevent.
-          document.asInstanceOf[js.Dynamic].addEventListener(kind, hear, js.Dynamic.literal(capture = true, passive = false))
-        }
-      }
-    }
-    if (hears(element, "#size") && !kinds.has("#size")) observer.unobserve(element)
-    of(element).kinds = kinds
-  }
-
-  private def hears(node: dom.Node, kind: String): Boolean = isDefined(of(node).kinds) && known(of(node).kinds).has(kind)
-
-  /** What to do about an event beside telling it: `!` its default is prevented, `/` it may be a link to follow, `?` it is
-    * told for the listed keys only. A key with a dot before it counts only at the element itself.
+  /** One listener for each type at the window, which sees every event before anything else does. The rules are those of the
+    * page's listeners: `[name, flags, keys, ignored]`, the name alone, or the place of one that was said before.
     */
-  private def markOf(what: js.Array[String]): String = {
-    val last = what(0).substring(what(0).length - 1)
-    if (last == "!" || last == "/" || last == "?") last else ""
+  private def listen(element: dom.Element, told: js.Any): Unit = {
+    val all = mapped(if (js.isUndefined(told)) js.Array[js.Any]() else told)((rule: js.Any) =>
+      if (js.typeOf(rule) == "number") rules(rule.asInstanceOf[Int])
+      else {
+        val made = if (js.typeOf(rule) == "string") js.Array[js.Any](rule, 0) else rule.asInstanceOf[Rule]
+        rules.push(made)
+        made
+      }
+    )
+    of(element).rules = all
+    atWindow.delete(element)
+    each(all) { rule =>
+      if (has(rule, AtWindow)) atWindow.add(element)
+      hearOf(rule(0).asInstanceOf[String])
+    }
   }
 
+  private def hearOf(kind: String): Unit =
+    if (!listened.has(kind)) {
+      listened.add(kind)
+      // Not passive, as a wheel's or a touch's would be at the window by default: it may prevent.
+      window.asInstanceOf[js.Dynamic].addEventListener(kind, hear, js.Dynamic.literal(capture = true, passive = false))
+    }
+
+  private def rulesOf(node: dom.Node): js.Array[Rule] = (if (isDefined(of(node).rules)) of(node).rules else js.Array()).asInstanceOf[js.Array[Rule]]
+
+  private def has(rule: Rule, flag: Int): Boolean = (rule(1).asInstanceOf[Int] & flag) != 0
+
+  private def hears(node: dom.Node, kind: String): Boolean =
+    rulesOf(node).asInstanceOf[js.Dynamic].some(((rule: Rule) => strictEquals(rule(0), kind)): js.Function1[Rule, Boolean]).asInstanceOf[Boolean]
+
+  /** Does what the rules of the listeners say, from the inside out, and tells the server if one of them wants the event. It
+    * hands the event to its handlers by the same rules (`EventRule.at`).
+    */
   private val hear: js.Function1[dom.Event, Unit] = event => {
+    val source         = event.asInstanceOf[js.Dynamic]
     var node: dom.Node = event.target match {
       case node: dom.Node => node
       case _              => null
     }
     // The innermost node that the server knows: a custom element may have content of its own.
     while (node != null && !isNumbered(node)) node = node.parentNode
-    val target    = node
-    var isWanted  = false
-    var isStopped = false
-    while (node != null && !isStopped) {
-      val kinds = of(node).kinds
-      if (isDefined(kinds) && known(kinds).has(event.`type`)) {
-        val what  = known(known(kinds).get(event.`type`))
-        val mark  = markOf(what)
-        val keys  = what.asInstanceOf[js.Dynamic]
-        val isKey = what.length > 1 && (isTrue(keys.includes(chord(event))) || (node eq target) && isTrue(keys.includes("." + chord(event))))
-        if (mark != "?" || isKey) isWanted = true
-        if (event.`type` == "submit" || isKey || mark == "!" || mark == "/" && isFollowed(node.asInstanceOf[dom.Element], event)) event.preventDefault()
+    val target      = node
+    val isAt        = event.target eq window
+    var isWanted    = false
+    var isStopped   = false
+    var isPrevented = event.defaultPrevented
+    // What the server cannot know of the listeners that do not get it, and those that get no other one until it has answered.
+    val refused     = js.Array[js.Any]()
+    val once        = js.Array[String]()
+
+    def isTold(name: String): Boolean = isTrue(source.selectDynamic(name))
+    def isOther: Boolean              = isPrevented || isTold("altKey") || isTold("isComposing")
+    def isHeld: Boolean               = isTold("ctrlKey") || isTold("metaKey")
+
+    def isFor(rule: Rule, element: dom.Element, isOnIt: Boolean): Boolean = {
+      def allows(flag: Int, isFine: => Boolean): Boolean = !has(rule, flag) || isFine
+      val link                                           = element.getAttribute("href")
+      val keys                                           = rule(2).asInstanceOf[js.Array[js.Any]]
+      (rule.length < 3 || keys.length == 0 || isTrue(keys.asInstanceOf[js.Dynamic].includes(source.key))) &&
+      allows(EventRule.Plain, !isOther && !isHeld) &&
+      allows(EventRule.Primary, !isPrevented && !isTold("altKey") && !isHeld && !isTold("shiftKey") && !(source.button.asInstanceOf[Int] > 0)) &&
+      allows(EventRule.NoRepeat, !isTold("repeat")) &&
+      allows(EventRule.NoAlt, !isOther) &&
+      allows(EventRule.Shortcut, isHeld) &&
+      allows(EventRule.OnlySelf, isOnIt) &&
+      allows(EventRule.OnAppLink, link != null && link.startsWith("/") && !isNamed(element.getAttribute("target")))
+    }
+
+    def reach(at: dom.Node, isOnIt: Boolean, isWindow: Boolean): Unit =
+      each(rulesOf(at)) { rule =>
+        val element = at.asInstanceOf[dom.Element]
+        if (strictEquals(rule(0), event.`type`) && has(rule, AtWindow) == isWindow && isFor(rule, element, isOnIt)) {
+          val place = if (isWindow) -numberOf(at) else numberOf(at)
+          if (rule.length > 3 && isInside(event.target, rule(3).asInstanceOf[String], if (isWindow) null else element)) refused.push(js.Array[js.Any](place, rule(3)))
+          else {
+            val key = event.`type` + " " + place
+            if (!has(rule, EventRule.OneAtATime)) isWanted = isWanted || !has(rule, EventRule.Silent)
+            else if (waiting.has(key)) refused.push(js.Array[js.Any](place, ""))
+            else {
+              isWanted = true
+              once.push(key)
+            }
+            if (has(rule, EventRule.Prevent)) {
+              isPrevented = true
+              event.preventDefault()
+            }
+            if (has(rule, EventRule.Stop)) isStopped = true
+          }
+        }
       }
-      isStopped = !event.bubbles
+
+    while (node != null && !isStopped) {
+      reach(node, node eq target, isWindow = false)
+      if (!event.bubbles) isStopped = true
       node = node.parentNode
     }
+    if (isAt || !isStopped) atWindow.forEach(element => reach(element, isAt, isWindow = true))
+
     if (event.`type` == "scroll") {
-      tellInside(target.asInstanceOf[dom.HTMLElement])
+      watches.forEach((looking, _) => alignHeader(looking))
+      watches.forEach((looking, _) => if (looking.nodes(0) eq event.target) remember(looking))
       // The echo of what the server did itself.
       isWanted = isWanted && isMoved(target.asInstanceOf[dom.Element])
     }
     if (isWanted) {
       val message = details(event)
-      message.on = numberOf(target)
+      message.on = if (target == null) 0 else numberOf(target)
+      if (refused.length > 0) message.not = refused
       if (Fast.asInstanceOf[js.Dynamic].includes(event.`type`).asInstanceOf[Boolean])
         tellNewest(if (event.`type` == "scroll") event.`type` + numberOf(target) else event.`type`, message)
       else {
@@ -695,36 +825,88 @@ final class RemoteClient(
         }
         pending.clear()
         tell(message)
+        each(once)(key => waiting.set(key, said))
       }
     }
   }
 
-  /** What is around `scrolled` and goes along with it sideways has it in a CSS variable. */
-  private def tellInside(scrolled: dom.HTMLElement): Unit = {
-    var above: dom.Node = scrolled
-    while (above != null && !hears(above, "#left")) above = above.parentNode
-    if (above != null) above.asInstanceOf[dom.HTMLElement].style.setProperty("--ui-scroll-left", scrolled.scrollLeft.toString + "px")
+  /** Whether an event at `target` comes from a match of `selector`, or from below one, and that is within `outer`, or
+    * anywhere if there is none.
+    */
+  private def isInside(target: dom.EventTarget, selector: String, outer: dom.Element): Boolean = {
+    val found = if (js.typeOf(target.asInstanceOf[js.Dynamic].closest) == "function") target.asInstanceOf[dom.Element].closest(selector) else null
+    found != null && (outer == null || !found.contains(outer))
   }
 
-  /** The pressed key as the server names it, `EventDetails.chord`. */
-  private def chord(event: dom.Event): String = {
-    val key = event.asInstanceOf[js.Dynamic]
-    def held(isHeld: js.Any, name: String): String = if (isTrue(isHeld)) name else ""
-    if (isTrue(key.isComposing)) ""
-    else {
-      val name = key.key.asInstanceOf[String]
-      held(key.ctrlKey, "Ctrl+") + held(key.altKey, "Alt+") + held(key.metaKey, "Meta+") +
-        held(if (name.length > 1) key.shiftKey else false, "Shift+") + (if (name == " ") "Space" else name)
+  private def isNamed(text: String): Boolean = text != null && text != ""
+
+  // ---------------------------------------------------------------------------------------------- what is looked after
+
+  private def watching(node: dom.Node): js.Array[Looking] = {
+    val all = of(node).watching
+    if (isDefined(all)) known(all) else js.Array()
+  }
+
+  private def endWatch(looking: Looking): Unit = {
+    watches.delete(looking.number)
+    news.delete(looking.number)
+    each(looking.nodes) { node =>
+      val others = watching(node).asInstanceOf[js.Dynamic].filter(((other: Looking) => other ne looking): js.Function1[Looking, Boolean]).asInstanceOf[js.Array[Looking]]
+      of(node).watching = others
+      if (others.length == 0) {
+        sizes.unobserve(node)
+        sights.unobserve(node)
+      }
     }
   }
 
-  /** Whether the application follows the link: it leads to an address of its own, here, and the click is a plain one. */
-  private def isFollowed(link: dom.Element, event: dom.Event): Boolean = {
-    val click = event.asInstanceOf[dom.MouseEvent]
-    val to    = link.getAttribute("href")
-    to != null && to.startsWith("/") && !to.startsWith("//") && !link.hasAttribute("target") && click.button == 0 && !click.ctrlKey && !click.metaKey &&
-    !click.shiftKey && !click.altKey
+  private def report(looking: Looking, found: js.Array[Double]): Unit = {
+    // A viewport that scrolls by itself has nothing above it.
+    if (looking.kind == Watch.Viewport) found.push(-1)
+    val text = found.join()
+    if (text != looking.told) {
+      looking.told = text
+      news.set(looking.number, found)
+    }
   }
+
+  private def tellNews(): Unit = if (news.size > 0) tellNewest("#", js.Dynamic.literal("type" -> "#").asInstanceOf[Event])
+
+  /** A table's header goes along with its rows sideways. */
+  private def alignHeader(looking: Looking): Unit =
+    if (looking.kind == Watch.Columns) {
+      hearOf("scroll")
+      val rows = looking.nodes(1).querySelector(".ui-table-viewport")
+      if (rows != null) looking.nodes(0).style.transform = "translateX(" + -rows.scrollLeft + "px)"
+    }
+
+  // What is seen of a list stays in its place when rows above it come, go or turn out higher. Most browsers do that by
+  // themselves; for one that does not, the first row that is seen is kept, and where it is among the rows.
+  private val isMovedByRows = !js.Dynamic.global.CSS.supports("overflow-anchor", "auto").asInstanceOf[Boolean]
+
+  private def stay(looking: Looking): Unit =
+    if (isMovedByRows) {
+      val viewport = looking.nodes(0)
+      if (looking.row != null && looking.row.isConnected && viewport.scrollTop > 0) {
+        val distance = topIn(looking, looking.row) - looking.at
+        if (Math.abs(distance) >= 0.5) viewport.scrollTop += distance
+      }
+      remember(looking)
+    }
+
+  private def remember(looking: Looking): Unit =
+    if (isMovedByRows && looking.kind == Watch.Viewport) {
+      val top = looking.nodes(0).getBoundingClientRect().top
+      var row = looking.nodes(1).firstElementChild
+      while (row != null && (row.getAttribute("aria-hidden") == "true" || row.getBoundingClientRect().bottom <= top)) row = row.nextElementSibling
+      looking.row = row
+      if (row != null) looking.at = topIn(looking, row)
+    }
+
+  private def topIn(looking: Looking, row: dom.Element): Double =
+    row.getBoundingClientRect().top - looking.nodes(1).getBoundingClientRect().top
+
+  private def exact(length: Double): Double = Math.round(length * 100).toDouble / 100
 
   private def details(event: dom.Event): Event = {
     val source  = event.asInstanceOf[js.Dynamic]
@@ -735,7 +917,7 @@ final class RemoteClient(
     if (!isTrue(source.bubbles)) message.alone = 1
     if (js.typeOf(source.key) == "string") add("key", source.key)
     if (js.typeOf(source.code) == "string") add("code", source.code)
-    add("button", source.button)
+    if (js.typeOf(source.button) == "number") message.button = source.button
     add("x", source.clientX)
     add("y", source.clientY)
     add("alt", source.altKey)
@@ -750,8 +932,9 @@ final class RemoteClient(
       add("left", target.scrollLeft)
       of(target.asInstanceOf[dom.Node]).place = placeOf(target.asInstanceOf[dom.Element])
     }
-    if (event.`type`.startsWith("focus") && isTrue(target.matches(":focus-visible"))) message.visible = 1
-    if (js.typeOf(source.detail) == "object" && source.detail != null) message.data = js.JSON.stringify(source.detail)
+    // What a program says of an event of its own; those of the browser count clicks there.
+    if (isDefined(source.detail) && source.detail != null && js.isUndefined(source.view))
+      message.data = if (js.typeOf(source.detail) == "string") source.detail else js.JSON.stringify(source.detail)
     message.asInstanceOf[Event]
   }
 
@@ -769,10 +952,12 @@ final class RemoteClient(
       }
       typed.clear()
       if (values.length > 0) event.values = values
-      val sizes = js.Array[js.Any]()
-      resized.forEach((height, element) => sizes.push(js.Array[js.Any](numberOf(element), element.clientWidth, element.clientHeight, Math.round(height * 100) / 100)))
-      resized.clear()
-      if (sizes.length > 0) event.sizes = sizes
+      if (news.size > 0) {
+        val found = js.Array[js.Any]()
+        news.forEach((numbers, number) => found.push(js.Array[js.Any](number).concat(numbers.asInstanceOf[js.Array[js.Any]])))
+        news.clear()
+        event.news = found
+      }
       undone.push(event)
       if (isMet) write(event)
     }
@@ -806,12 +991,28 @@ private object Native {
 
 object RemoteClient {
 
-  /** An event to the server: its number, where it was, its type and what it says. */
+  /** An event to the server: its number, where it was, its type and what it says; before it the values and the watches that
+    * have something new. `not` has the listeners that do not get it for a reason that the server cannot know.
+    */
   trait Event extends js.Object {
     var n: Int
     var on: Int
     var values: js.Array[js.Any]
-    var sizes: js.Array[js.Any]
+    var news: js.Array[js.Any]
+    var not: js.Array[js.Any]
+  }
+
+  /** What a listener wants: its event's name, the flags of an `EventRule`, its keys, and the selector that it ignores. */
+  private type Rule = js.Array[js.Any]
+
+  /** Beside those flags: the listener is at the window. */
+  private final val AtWindow = 1 << 20
+
+  /** What the server wants to be looked after (`Watch`), and what it was told last. */
+  private final class Looking(val number: Int, val kind: Int, val nodes: js.Array[dom.HTMLElement]) {
+    var told: String     = ""
+    var row: dom.Element = null
+    var at: Double       = 0
   }
 
   /** A message of the server (16.3). */
@@ -828,7 +1029,8 @@ object RemoteClient {
   /** What this program keeps at a node. */
   private trait Extra extends js.Object {
     var number: js.UndefOr[Int]
-    var kinds: js.UndefOr[Native.Map[String, js.Array[String]]]
+    var rules: js.UndefOr[js.Array[Rule]]
+    var watching: js.UndefOr[js.Array[Looking]]
     // The last event that told the value, and whether the user has changed it since the server set it.
     var told: js.UndefOr[Int]
     var edited: js.UndefOr[Boolean]
@@ -857,6 +1059,8 @@ object RemoteClient {
   private def each[A](values: js.Array[A])(body: js.Function1[A, Unit]): Unit = {
     val _ = values.asInstanceOf[js.Dynamic].forEach(body)
   }
+
+  private def mapped[A, B](values: js.Any)(body: js.Function1[A, B]): js.Array[B] = values.asInstanceOf[js.Dynamic].map(body).asInstanceOf[js.Array[B]]
 
   private def isTrue(value: js.Any): Boolean = strictEquals(value, true)
 

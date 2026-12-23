@@ -150,9 +150,9 @@ test('keys that the page takes are kept from the browser, and only those are tol
   await page.fill('#body', 'one');
   await page.press('#body', 'End');
   const before = await page.evaluate(() => remoteFixtures.told(0).length);
-  for (const key of ['Enter', 'a', 'Shift+Enter', 'b', 'Control+s', 'Enter']) await page.keyboard.press(key);
+  for (const key of ['Enter', 'a', 'Control+Enter', 'b', 'Control+s', 'Enter']) await page.keyboard.press(key);
   await settled(page);
-  expect(await page.inputValue('#body')).toBe('onea\nb');
+  expect(await page.inputValue('#body')).toBe('oneab');
   expect(await page.evaluate(() => remoteFixtures.keys())).toEqual(['body Enter', 'body Ctrl+s', 'body Enter']);
   expect(await page.evaluate(from => remoteFixtures.told(from).filter(text => text.includes('"keydown"')).length, before)).toBe(3);
 });

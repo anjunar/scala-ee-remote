@@ -177,7 +177,8 @@ for (const place of ['local', 'remote']) {
       expect(far.texts[0]).toMatch(/^Entry 2\d\d\d$/);
       expect(far.gap).toBe(0);
       const loads = await page.evaluate(() => listFixtures.loaded());
-      expect(loads[0]).toBe('0+10');
+      // A page on a server asks at once for what a browser of any size will want.
+      expect(loads[0]).toBe(place === 'local' ? '0+10' : '0+160');
       expect(loads.length).toBeLessThan(8);
     });
 
@@ -240,7 +241,7 @@ for (const place of ['local', 'remote']) {
       await open(page, 'table');
       const edges = () => page.evaluate(() => {
         const left = selector => [...document.querySelectorAll(selector)].map(cell => Math.round(cell.getBoundingClientRect().left));
-        return { header: left('.ui-table-header-cell'), row: left('.ui-table-row-slot:first-child .ui-table-cell') };
+        return { header: left('.ui-table-header-cell'), row: left('.ui-table-row-slot .ui-table-cell').slice(0, 5) };
       });
       const before = await edges();
       expect(before.header).toEqual(before.row);
