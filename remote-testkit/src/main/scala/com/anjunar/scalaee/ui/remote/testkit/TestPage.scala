@@ -205,7 +205,7 @@ final class TestPage private[testkit] (server: TestPage.Server, opened: String) 
 
   private[testkit] def enter(field: Element, text: String): Unit = act {
     require(field, "type into")
-    if (field.tag != "textarea" && (field.tag != "input" || isTicked(field))) throw new AssertionError(s"Nobody can type into ${name(field)}.")
+    if (field.tag != "textarea" && !isIsland(field) && (field.tag != "input" || isTicked(field))) throw new AssertionError(s"Nobody can type into ${name(field)}.")
     if (field.attributes.contains("readonly") || field.properties.get("readOnly").contains(true)) throw new AssertionError(s"${name(field)} is read only.")
     focusOn(field)
     field.properties("value") = text
@@ -549,7 +549,8 @@ object TestPage {
   private def pathOf(element: Element): Seq[Element] = Iterator.iterate[Element | Null](element)(_.nn.parent).takeWhile(_ != null).map(_.nn).toVector
 
   private def formOf(element: Element): Option[Element] = pathOf(element).find(_.tag == "form")
-  private def isControl(element: Element): Boolean      = element.tag == "input" || element.tag == "textarea" || element.tag == "select"
+  private def isIsland(element: Element): Boolean       = element.tag.indexOf('-') > 0
+  private def isControl(element: Element): Boolean      = element.tag == "input" || element.tag == "textarea" || element.tag == "select" || isIsland(element)
   private def isTicked(element: Element): Boolean       = element.attribute("type") == "checkbox" || element.attribute("type") == "radio"
   private def valueOf(element: Element): Any            = if (isTicked(element)) element.properties.get("checked").contains(true) else element.properties.getOrElse("value", "")
   private def isFocusable(element: Element): Boolean    = isControl(element) || element.tag == "button" || element.tag == "a" || element.attributes.contains("tabindex")

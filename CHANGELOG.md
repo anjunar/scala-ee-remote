@@ -4,9 +4,9 @@
 
 * **The earlier Remote is back as the base**: the code of `scala-ee-ui-remote` from Scala EE UI's repository as it was at
   `84badb7`, with its tests and its architecture. The first answer of a page is HTML with everything on it, and the
-  browser's program, 10 KB with gzip instead of 33, takes that markup over node by node.
+  browser's program, 11 KB with gzip instead of 33, takes that markup over node by node.
 * **It stands on today's Scala EE UI**: a handler says with an `EventRule` what it wants and what the browser does at once, a list
-  and an element ask for sizes with a `Watch`, the router has its `PageHistory`. The islands of Scala EE UI 1.2 are untouched there.
+  and an element ask for sizes with a `Watch`, the router has its `PageHistory`.
 * **Sessions and signing out**: with `RemoteHandshake` at the endpoint a page knows the HTTP session and the user, `RemoteCaller`. It
   ends with the session, when somebody else signs in within it, and by `RemoteUi.end`; its browser loads the document again. A
   user who does something keeps the session alive.
@@ -18,8 +18,13 @@
 * **What was entered and not saved** is there again after a reload and after a restart: `RemoteSettings.withStates` has the browser keep it,
   encrypted by `EncryptedStates`, for the same user and a day. `remembered` does it for any value, and `scala-ee-remote-forms` for the forms
   over models: it tells whether somebody else has saved the record meanwhile. That one class is taken over from 0.9.0.
+* **Islands**: `island` and `islandInput` of Scala EE UI 1.2, as they are. What happens in one is its program's first, its value goes to the page after
+  a pause or with what the user does next, and it stays as it is when the server restarts.
+* **Of a long text** the browser tells what is new in it, and a long message in parts. `RemoteSettings.longestText` is the limit, 4 million characters.
+  A page whose browser told more than the WebSocket's 64 KiB lost its connection again and again before.
+* A field that the user had changed took nothing from a page that was made again until that had been told as many events.
 * `sample`, an application with a sign-in on a server of its own: `sbt sample/run`.
-* It replaces everything that 0.9.0 has, whose interface is another one. Not there yet: islands, `scala-ee-remote-ember`,
+* It replaces everything that 0.9.0 has, whose interface is another one. Not there yet: `scala-ee-remote-ember`,
   parked pages, dragging, `remoteView` and
   the plug-in.
 * It is not published. It builds with Scala EE UI as it will be in 1.3, at the commit that `build.sbt` names, not with 1.2.0, and

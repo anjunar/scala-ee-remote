@@ -10,6 +10,9 @@ final class TestElement private[testkit] (page: TestPage, private[testkit] val n
   /** What a user reads of it. */
   def text: String = TestPage.textOf(shown)
 
+  /** What the page has given an element, an island above all: a text, a number or a boolean. */
+  def property(name: String): Option[Any] = shown.properties.get(name)
+
   /** What a control holds. */
   def value: String      = shown.properties.get("value").fold("")(_.toString)
   def isChecked: Boolean = shown.properties.get("checked").contains(true)
@@ -26,7 +29,7 @@ final class TestElement private[testkit] (page: TestPage, private[testkit] val n
 
   def click(shift: Boolean = false, ctrl: Boolean = false): Unit = page.click(node, shift, ctrl)
 
-  /** Replaces what a field holds, as somebody who types or pastes. */
+  /** Replaces what a field holds, as somebody who types or pastes. An island's text is whatever its program makes of it, JSON perhaps. */
   def enter(text: String): Unit = page.enter(node, text)
 
   /** Chooses the option of a `select` that reads like this or has this value. */
@@ -44,7 +47,7 @@ final class TestElement private[testkit] (page: TestPage, private[testkit] val n
 
   def scrollTo(top: Double): Unit = page.scroll(node, top)
 
-  /** Any other event, with what it says as [[com.anjunar.scalaee.ui.browser.UiEvent.detail]]. */
+  /** Any other event, such as an island's own, with what it says as [[com.anjunar.scalaee.ui.browser.UiEvent.detail]]. */
   def fire(event: String, detail: String = ""): Unit = page.fire(node, event, detail)
 
   private def shown: Mirror.Element = { page.look(); node }

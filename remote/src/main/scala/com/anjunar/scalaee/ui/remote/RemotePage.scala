@@ -14,6 +14,7 @@ import com.anjunar.scalaee.ui.browser.{
   UiEvent
 }
 import com.anjunar.scalaee.ui.component.{AbstractComponent, HostNode, Runtime}
+import com.anjunar.scalaee.websocket.{CloseCode, CloseCodes}
 
 import scala.collection.mutable
 import scala.concurrent.duration.{DurationInt, DurationLong}
@@ -26,10 +27,22 @@ private[remote] trait RemoteConnection {
   /** Sends `text` after everything sent before; never waits. */
   def send(text: String): Unit
 
-  /** Closes it, and the browser comes back; or for good, where the page is no longer the browser's: then it loads the
-    * document again.
+  /** Closes it, for the browser to do what `code` means. */
+  def close(reason: String, code: CloseCode = RemoteConnection.Again): Unit
+}
+
+private[remote] object RemoteConnection {
+
+  /** The browser comes back. 4000 to 4999 are an application's own, and the client takes any of them for that. */
+  val Again: CloseCode = CloseCode(4000)
+
+  /** The page is no longer the browser's: it loads the document again. The container closes with the same what a signed-in user has open
+    * when the session ends.
     */
-  def close(reason: String, isForGood: Boolean = false): Unit
+  val ForGood: CloseCode = CloseCodes.ViolatedPolicy
+
+  /** The browser has told more than the page takes, and would again: it stays as it is, for the user to copy what is there. */
+  val TooLong: CloseCode = CloseCodes.TooBig
 }
 
 /** A page that lives here for one browser (16.2 to 16.6): its tree, the messages that the browser has not confirmed, and
@@ -182,7 +195,7 @@ private[remote] final class RemotePage(
     }
 
   /** Ends the page: its components are disposed, its browser is told by the end of the connection. */
-  def end(isForGood: Boolean = false): Unit = {
+  def end(code: CloseCode = RemoteConnection.Again): Unit = {
     val isMine = dispatcher.turn {
       val isFirst = !isEnded
       if (isFirst) {
@@ -194,7 +207,7 @@ private[remote] final class RemotePage(
         if (mounted != null) environment.run("end of a page")(mounted.nn.dispose())
         val open = connection
         connection = null
-        if (open != null) open.nn.close("the page has ended", isForGood)
+        if (open != null) open.nn.close("the page has ended", code)
         unseen.clear()
       }
       isFirst
@@ -204,7 +217,7 @@ private[remote] final class RemotePage(
   }
 
   /** Ends the page for good once it is done with what it does. Whoever calls this waits for nothing. */
-  def endSoon(): Unit = dispatcher.execute(() => end(isForGood = true))
+  def endSoon(): Unit = dispatcher.execute(() => end(RemoteConnection.ForGood))
 
   /** Called every two seconds: ends a page that nobody came back to or that is nobody's any more, and lets go of a browser
     * that says nothing.
@@ -240,7 +253,7 @@ private[remote] final class RemotePage(
     * last state of each counts.
     */
   private def flush(): Unit =
-    if (isGone(caller)) end(isForGood = true)
+    if (isGone(caller)) end(RemoteConnection.ForGood)
     else if (isShown && !isEnded && connection != null && unseen.length < MostUnseen) {
       val changes = new JsonText
       tree.writeChanges(changes)
@@ -305,9 +318,10 @@ private[remote] final class RemotePage(
         open.close("an event is missing")
       }
       // What was done before the connection broke is told again, as the browser cannot know.
-      if (isShown && !isEnded && message.number == done + 1) {
+      val isNext = isShown && !isEnded && message.number == done + 1
+      if (isNext && !message.values.forall(tree.typed(_, _, ui.settings.longestText))) end(RemoteConnection.TooLong)
+      else if (isNext) {
         isInEvent = true
-        message.values.foreach { (number, value) => tree.element(number).foreach(_.typed(value)) }
         // One batch for all that the browser has looked at.
         if (message.news.nonEmpty) environment.run("watch") {
           message.news.foreach((number, told) => environment.run("watch")(tree.report(number, told)))
@@ -347,12 +361,12 @@ private[remote] object RemotePage {
     case _                => None
   }
 
-  /** Whether the session has ended that a page belongs to. */
   private def userOf(caller: Any): Option[String] = caller match {
     case known: RemoteCaller => known.user
     case _                   => None
   }
 
+  /** Whether the session has ended that a page belongs to. */
   def isGone(caller: Any): Boolean = caller match {
     case known: RemoteCaller => known.isGone
     case _                   => false
@@ -393,7 +407,9 @@ private[remote] final class BrowserEvent(
       * it for a listener at the window, with the selector that the event is inside of, or with none if the page has not
       * answered the one before.
       */
-    val refused: Vector[(Int, String)] = Vector.empty
+    val refused: Vector[(Int, String)] = Vector.empty,
+    /** Whether it happened to something in the element that the page knows nothing of: in an island. */
+    val isInner: Boolean = false
 )
 
 /** An event on its way through the listeners, `reach` saying where it is. */
@@ -437,7 +453,7 @@ private[remote] final class RemoteUiEvent(told: BrowserEvent, target: RemoteElem
 
   override private[ui] def isComposing: Boolean                = told.isComposing
   override private[ui] def isRepeated: Boolean                 = told.isRepeated
-  override private[ui] def isOnListener: Boolean               = if (isAtWindow) told.target == 0 else target eq listener
+  override private[ui] def isOnListener: Boolean               = if (isAtWindow) told.target == 0 else !told.isInner && (target eq listener)
   override private[ui] def isInside(selector: String): Boolean = isRefused(selector)
 
   /** Whether the page had not answered the one before when this one happened. */

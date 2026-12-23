@@ -1,8 +1,8 @@
 package com.anjunar.scalaee.ui.browsertests
 
-import com.anjunar.scalaee.property.{ListProperty, Property}
+import com.anjunar.scalaee.property.{ListProperty, Property, Subscription}
 import com.anjunar.scalaee.reflection.annotation.reflect
-import com.anjunar.scalaee.ui.browser.{EventRule, Keys}
+import com.anjunar.scalaee.ui.browser.{EventRule, IslandElement, Keys}
 import com.anjunar.scalaee.ui.component.{AbstractComponent, UiEnvironment}
 import com.anjunar.scalaee.ui.dsl.DslLayer
 import com.anjunar.scalaee.ui.dsl.DslLayer.render
@@ -10,6 +10,8 @@ import com.anjunar.scalaee.ui.forms.CheckboxInput.checkboxInput
 import com.anjunar.scalaee.ui.forms.ComboBox.*
 import com.anjunar.scalaee.ui.forms.Form.form
 import com.anjunar.scalaee.ui.forms.Input.input
+import com.anjunar.scalaee.ui.forms.IslandInput
+import com.anjunar.scalaee.ui.forms.IslandInput.islandInput
 import com.anjunar.scalaee.ui.forms.SelectInput.selectInput
 import com.anjunar.scalaee.ui.forms.SelectOption
 import com.anjunar.scalaee.ui.forms.TextAreaInput.textAreaInput
@@ -20,6 +22,7 @@ import com.anjunar.scalaee.ui.html.Div.div
 import com.anjunar.scalaee.ui.html.EventDsl.{on, onClick}
 import com.anjunar.scalaee.ui.html.Head.head
 import com.anjunar.scalaee.ui.html.Heading.heading
+import com.anjunar.scalaee.ui.html.Island.{give, island}
 import com.anjunar.scalaee.ui.html.Li.li
 import com.anjunar.scalaee.ui.html.Paragraph.paragraph
 import com.anjunar.scalaee.ui.html.TextComponent.text
@@ -28,11 +31,12 @@ import com.anjunar.scalaee.ui.html.{AttributeDsl, DocumentHead, ElementComponent
 import com.anjunar.scalaee.ui.router.RouterLink.routerLink
 import com.anjunar.scalaee.ui.router.{At, Page, PageContract, Router, RouterConfig}
 import com.anjunar.scalaee.ui.ssr.UiServer
-import com.anjunar.scalaee.ui.statement.foreach
+import com.anjunar.scalaee.ui.statement.{foreach, when}
 import com.anjunar.scalaee.ui.viewport.Viewport.viewport
 import org.scalajs.dom
 
 import scala.collection.mutable
+import scala.concurrent.duration.DurationInt
 import scala.concurrent.{ExecutionContext, Future}
 import scala.scalajs.js
 import scala.scalajs.js.JSConverters.*
@@ -57,6 +61,8 @@ trait RemotePages {
   def letter(number: Int): Page
   @At("/choice")
   def choice: Page
+  @At("/island")
+  def island: Page
 }
 
 object RemotePages extends PageContract[RemotePages] {
@@ -74,6 +80,7 @@ final class RemoteDocument(url: String, environment: UiEnvironment, world: Remot
 
   val rows: ListProperty[String] = ListProperty("a", "b", "c")
   val count: Property[Int]       = Property(0)
+  var note: IslandInput          = null
 
   private def section(content: AbstractComponent ?=> Unit): ElementComponent = new ElementComponent {
     val tagName                  = "section"
@@ -107,6 +114,7 @@ final class RemoteDocument(url: String, environment: UiEnvironment, world: Remot
         checkboxInput(_.urgent) { id = "urgent" }
         button("Send") { id = "send"; buttonType("submit") }
         press("clear")(subject.value.set(""))
+        press("template")(subject.value.set("From a template"))
         press("focus")(subject.host.focus())
         on("submit") { _ =>
           val letter = edited.value.get
@@ -156,6 +164,32 @@ final class RemoteDocument(url: String, environment: UiEnvironment, world: Remot
         identityBy = identity
       }
       paragraph { id = "chosen"; text(people.value.map(chosen => if (chosen == null) "nobody" else chosen)) {} }
+    })
+
+    def island: Page = Future.successful(section {
+      val shows = Property(true)
+      val tone  = Property("calm")
+      when(shows) {
+        note = islandInput("test-note", "note", standalone = true) {
+          id = "note"
+          give("tone", tone)
+          on("shouted")(event => world.keys += s"shouted ${event.detail}")
+          on("keydown", Keys("Escape").plain)(_ => world.keys += "closed")
+          on("wandered", EventRule.any.throttle(200.millis))(event => world.keys += s"at ${event.detail}")
+        }
+        note.value.set("Hello")
+        note.own(note.focusedProperty.onChange((_, now) => world.keys += (if (now) "in" else "out")))
+      }
+      paragraph { id = "tone"; text(tone) {} }
+      press("merry")(tone.set("merry"))
+      press("toggle")(shows.set(!shows.get))
+      press("ask")(note.host.focus())
+      press("fix")(note.editableProperty.set(!note.editableProperty.get))
+      press("save") {
+        world.sent += note.value.get
+        note.dirtyProperty.set(false)
+      }
+      div { AttributeDsl.setAttribute("id", "around"); on("keydown")(event => world.keys += s"around ${event.key}"); input("beside", standalone = true) { id = "beside" } }
     })
   }
 
@@ -210,6 +244,38 @@ object RemoteFixtures {
     pages = mutable.ArrayBuffer.empty
     bench.restart()
   }
+
+  private var written = 0
+  private var filled  = 0
+
+  /** The program of `test-note`: a text to edit, and a field that is nobody's business. */
+  @JSExport def defineNote(): Unit = IslandElement.define("test-note") { island =>
+    filled += 1
+    val editor = dom.document.createElement("div").asInstanceOf[dom.HTMLElement]
+    val inner  = dom.document.createElement("input").asInstanceOf[dom.HTMLInputElement]
+    val mood   = dom.document.createElement("i").asInstanceOf[dom.HTMLElement]
+    editor.setAttribute("contenteditable", "true")
+    inner.name = "subject"
+    Seq(editor, inner, mood).foreach(island.element.appendChild)
+    editor.addEventListener("input", (_: dom.Event) => island.changed())
+    editor.addEventListener("keydown", (event: dom.KeyboardEvent) => {
+      if (event.key == "F4") island.tell("shouted", editor.textContent.toUpperCase)
+      // It has a menu open, as it were.
+      if (event.key == "Escape" && editor.textContent.endsWith("...")) event.stopPropagation()
+    })
+    editor.addEventListener("pointermove", (event: dom.PointerEvent) => island.tell("wandered", event.clientX.toInt.toString))
+    island.field { () => written += 1; editor.textContent }(text => editor.textContent = text)
+    island.own(island.property("tone", "none").observe(tone => mood.textContent = tone))
+    island.own(island.property("readOnly", false).observe(fixed => editor.setAttribute("contenteditable", (!fixed).toString)))
+    island.onFocus(editor.focus())
+    island.own(Subscription.onClose { island.element.textContent = "" })
+  }
+
+  /** How often a note has written down what it holds, and how many have been filled. */
+  @JSExport def writes(): Int     = written
+  @JSExport def notes(): Int      = filled
+  @JSExport def note(): String    = pages.last.note.value.get
+  @JSExport def isDirty(): Boolean = pages.last.note.dirtyProperty.get
 
   /** Something happens on the server, to the page that was made last. */
   @JSExport def append(row: String): Unit = pages.last.rows.add(row)

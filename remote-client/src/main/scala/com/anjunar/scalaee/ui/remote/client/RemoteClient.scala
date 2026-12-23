@@ -23,7 +23,7 @@ trait Pipe extends js.Object {
   * @param connect
   *   opens a way to the server. Its first argument is to be called when messages can be sent, the second with each
   *   message of the server, the third when the way is gone, with a WebSocket's code of the reason: 1008 says that the
-  *   server has no page for this browser any more, or refuses it.
+  *   server has no page for this browser any more, or refuses it, and 1009 that it has told more than the page takes.
   */
 final class RemoteClient(
     document: dom.HTMLDocument,
@@ -39,6 +39,8 @@ final class RemoteClient(
   // Whether the server has answered which page this is. Until then it is not told what the user does: it would take the
   // first event it hears of for the next one.
   private var isMet             = false
+  // Whether this page is one no more: it would be told again what was too much.
+  private var isOver            = false
   private var token             = ""
   private var losses            = 0
   private var silence           = 0
@@ -71,6 +73,9 @@ final class RemoteClient(
   // done with the one before.
   private val pending = new Native.Map[String, Event]
   private val waiting = new Native.Map[String, Int]
+
+  // What the listeners of islands hear only once a pause is over, by what it is and where.
+  private val held = new Native.Map[String, Held]
 
   // What the server said of listeners, in the order in which both sides count it, and the elements that listen at the window.
   private val rules    = js.Array[Rule]()
@@ -127,6 +132,7 @@ final class RemoteClient(
     })
     window.addEventListener("pagehide", (_: dom.Event) => {
       if (isUp) {
+        release()
         write(js.Dynamic.literal(leave = 1))
         token = ""
         pipe.close()
@@ -143,6 +149,7 @@ final class RemoteClient(
 
   /** The browser is at another address of the page's, whose place is `y`, or not known. */
   private def moved(y: Double): Unit = {
+    release()
     tell(js.Dynamic.literal(url = here).asInstanceOf[Event])
     backAt = said
     backTo = y
@@ -156,7 +163,7 @@ final class RemoteClient(
   // -------------------------------------------------------------------------------------------------- the connection
 
   private def come(): Unit =
-    if (pipe == null) {
+    if (pipe == null && !isOver) {
       state("connecting")
       pipe = reach()
     }
@@ -205,7 +212,11 @@ final class RemoteClient(
           // The page is this browser's no more, since the user has signed out or another one is there: what is shown now is
           // the document's to say.
           if (code == Refused && token != "") window.location.reload()
-          else {
+          else if (code == TooLong) {
+            isOver = true
+            token = ""
+            state("over")
+          } else {
             // Longer each time, and not for everybody at once after a restart of the server.
             val pause = Math.min(250 * Math.pow(2, losses), 15000) * (0.5 + Math.random())
             losses += 1
@@ -218,7 +229,19 @@ final class RemoteClient(
 
   private def state(name: String): Unit = document.documentElement.setAttribute(StateAttribute, name)
 
-  private def write(message: js.Any): Unit = pipe.send(js.JSON.stringify(message))
+  /** Sends a message, in parts if it is long: the server answers each of them, so that nobody loses patience over a slow line. */
+  private def write(message: js.Any): Unit = {
+    var text  = js.JSON.stringify(message)
+    var parts = 0
+    while (text.length > PartLength) {
+      // Both halves of a character go together.
+      val end = if ((text.charAt(PartLength - 1) & 0xfc00) == 0xd800) PartLength - 1 else PartLength
+      pipe.send("+" + text.substring(0, end))
+      text = text.substring(end)
+      parts += 1
+    }
+    pipe.send(if (parts > 0) "=" + text else text)
+  }
 
   /** Every 20 seconds: the server hears that somebody is there, and a dead connection is given up. One that is old is
     * replaced while the user does something: no message keeps the user's session alive, and the request does that a new
@@ -342,9 +365,15 @@ final class RemoteClient(
     edits = new Native.Map[String, Edit]
     each(controls()) { control =>
       val name = nameOf(control)
-      edits.set(name, if (!edits.has(name) && isTrue(of(control).edited)) new Edit(valueOf(control), selection(control)) else null)
+      // What was entered in an island before there was a page is no change to what the page has for it.
+      val isEntered = isTrue(of(control).edited) && !(isIsland(control) && last == 0)
+      edits.set(name, if (!edits.has(name) && isEntered) new Edit(valueOf(control), selection(control)) else null)
     }
+    held.forEach((waits, _) => waits.event = null)
+    held.clear()
     nodes.forEach { (node, _) =>
+      of(node).said = js.undefined
+      of(node).told = js.undefined
       of(node).rules = js.undefined
       of(node).place = js.undefined
       of(node).watching = js.undefined
@@ -463,12 +492,17 @@ final class RemoteClient(
         if (!has(attributes, name) && name != StateAttribute && !(name == "value" && element.nodeName == "INPUT")) element.removeAttribute(name)
       }
       setAttributes(element, attributes)
-      if (element.nodeName != "TEXTAREA")
-        takeChildren(element, if (part.length > 2 && !strictEquals(part(2), 0)) part(2).asInstanceOf[js.Array[js.Any]] else js.Array())
+      val hasChildren = part.length > 2 && !strictEquals(part(2), 0)
+      // What is in an island is its program's.
+      if (element.nodeName != "TEXTAREA" && (hasChildren || !isIsland(element)))
+        takeChildren(element, if (hasChildren) part(2).asInstanceOf[js.Array[js.Any]] else js.Array())
       setStyles(element, dictionary[String](part, 3))
-      setProperties(element, properties, isNew = true)
+      // One that the user has changed goes on as it is: with its text it would lose the cursor, and what can be undone.
+      val goesOn = isIsland(element) && orNull(edits.get(nameOf(element))) != null && !isForUser(element)
+      if (goesOn) typed.add(element)
+      setProperties(element, properties, isNew = !goesOn)
       // What the tree says nothing of is as it is in a new element.
-      if (isControl(element)) {
+      if (isControl(element) && !isIsland(element)) {
         val control = element.asInstanceOf[js.Dynamic]
         if (isTick(element)) { if (!has(properties, "checked")) control.checked = control.defaultChecked }
         else if (!has(properties, "value") && element.nodeName != "SELECT" && !isFile(element)) control.value = control.defaultValue
@@ -704,15 +738,24 @@ final class RemoteClient(
 
   // ------------------------------------------------------------------------------------------------------ the user
 
+  /** Those of the page, and not what is in its islands. */
   private def controls(): js.Array[dom.Element] =
-    listed(container.asInstanceOf[dom.Element].querySelectorAll("input,textarea,select"))
+    listed[dom.Element](container.asInstanceOf[dom.Element].querySelectorAll("input,textarea,select,[name]")).asInstanceOf[js.Dynamic]
+      .filter(((element: dom.Element) => isControl(element) && (last == 0 || isNumbered(element))): js.Function1[dom.Element, Boolean])
+      .asInstanceOf[js.Array[dom.Element]]
 
   private def isControl(element: dom.Element): Boolean =
-    element.nodeName == "INPUT" || element.nodeName == "TEXTAREA" || element.nodeName == "SELECT"
+    element.nodeName == "INPUT" || element.nodeName == "TEXTAREA" || element.nodeName == "SELECT" || isIsland(element)
+
+  /** An element that a program in the browser fills: a field that knows its `value`, if it has one. */
+  private def isIsland(element: dom.Node): Boolean = element.nodeName.indexOf("-") > 0
+
+  /** In a form whose record has changed meanwhile, which has the user's entries: the user decides. */
+  private def isForUser(control: dom.Element): Boolean = control.closest("[data-ui-entries=changed]") != null
 
   private def isTick(element: dom.Element): Boolean = {
-    val kind = element.asInstanceOf[js.Dynamic].`type`.asInstanceOf[String]
-    element.nodeName == "INPUT" && (kind == "checkbox" || kind == "radio")
+    val kind = element.asInstanceOf[js.Dynamic].`type`
+    element.nodeName == "INPUT" && (strictEquals(kind, "checkbox") || strictEquals(kind, "radio"))
   }
 
   private def isFile(element: dom.Element): Boolean = strictEquals(element.asInstanceOf[js.Dynamic].`type`, "file")
@@ -724,7 +767,8 @@ final class RemoteClient(
 
   private def isEdited(element: dom.Element): Boolean = {
     val control = element.asInstanceOf[js.Dynamic]
-    if (isTick(element)) !strictEquals(control.checked, control.defaultChecked)
+    if (isIsland(element)) false
+    else if (isTick(element)) !strictEquals(control.checked, control.defaultChecked)
     else if (element.nodeName == "SELECT")
       listed[js.Dynamic](control.options).asInstanceOf[js.Dynamic]
         .some(((option: js.Dynamic) => !strictEquals(option.selected, option.defaultSelected)): js.Function1[js.Dynamic, Boolean])
@@ -749,11 +793,13 @@ final class RemoteClient(
     }
     found.forEach { (control, name) =>
       val edit = orNull(edits.get(name))
-      // A form whose record has changed meanwhile has the user's entries, and the user decides.
-      if (edit != null && control != null && !strictEquals(valueOf(control), edit.value) && control.closest("[data-ui-entries=changed]") == null) {
+      val goesOn = control != null && typed.has(control)
+      if (edit != null && control != null && (goesOn || !strictEquals(valueOf(control), edit.value)) && !isForUser(control)) {
         val target = control.asInstanceOf[js.Dynamic]
-        if (isTick(control)) target.checked = edit.value else target.value = edit.value
-        select(control, edit.chosen)
+        if (!goesOn) {
+          if (isTick(control)) target.checked = edit.value else target.value = edit.value
+          select(control, edit.chosen)
+        }
         control.dispatchEvent(new dom.Event("input", new dom.EventInit { bubbles = true }))
         control.dispatchEvent(new dom.Event("change", new dom.EventInit { bubbles = true }))
       }
@@ -769,7 +815,7 @@ final class RemoteClient(
         typed.add(element)
         of(element).edited = true
         // The one that is not chosen any more says nothing of its own.
-        if (element.asInstanceOf[js.Dynamic].`type`.asInstanceOf[String] == "radio")
+        if (strictEquals(element.asInstanceOf[js.Dynamic].`type`, "radio"))
           each(controls()) { other =>
             if (isTick(other) && other.getAttribute("name") == element.getAttribute("name") && (other.closest("form") eq element.closest("form")))
               typed.add(other)
@@ -778,7 +824,7 @@ final class RemoteClient(
     }
 
   /** One listener for each type at the window, which sees every event before anything else does. The rules are those of the
-    * page's listeners: `[name, flags, keys, ignored]`, the name alone, or the place of one that was said before.
+    * page's listeners: `[name, flags, keys, ignored, pace]`, the name alone, or the place of one that was said before.
     */
   private def listen(element: dom.Element, told: js.Any): Unit = {
     val all = mapped(if (js.isUndefined(told)) js.Array[js.Any]() else told)((rule: js.Any) =>
@@ -811,18 +857,35 @@ final class RemoteClient(
   private def hears(node: dom.Node, kind: String): Boolean =
     rulesOf(node).asInstanceOf[js.Dynamic].some(((rule: Rule) => strictEquals(rule(0), kind)): js.Function1[Rule, Boolean]).asInstanceOf[Boolean]
 
-  /** Does what the rules of the listeners say, from the inside out, and tells the server if one of them wants the event. It
-    * hands the event to its handlers by the same rules (`EventRule.at`).
-    */
   private val hear: js.Function1[dom.Event, Unit] = event => {
-    val source         = event.asInstanceOf[js.Dynamic]
     var node: dom.Node = event.target match {
       case node: dom.Node => node
       case _              => null
     }
-    // The innermost node that the server knows: a custom element may have content of its own.
+    // The innermost node that the server knows.
     while (node != null && !isNumbered(node)) node = node.parentNode
-    val target      = node
+    // What happens in an island is its program's first, which may keep it for itself. The rest comes to the island's element.
+    if (node == null || isFrom(event, node)) hand(event, node)
+    else if (event.bubbles || (event.target eq node)) node.addEventListener(event.`type`, hearIsland)
+  }
+
+  private val hearIsland: js.Function1[dom.Event, Unit] = event => {
+    val island = event.currentTarget.asInstanceOf[dom.Node]
+    if (!isFrom(event, island) && isNumbered(island)) hand(event, island)
+  }
+
+  /** Whether nothing in `node` is where it happened, be it in a shadow tree. */
+  private def isFrom(event: dom.Event, node: dom.Node): Boolean =
+    event.asInstanceOf[js.Dynamic].composedPath().asInstanceOf[js.Array[js.Any]](0).asInstanceOf[AnyRef] eq node
+
+  /** Does what the rules of the listeners say, from `target` out, the innermost node that the server knows, and tells the server if one
+    * of them wants the event. It hands the event to its handlers by the same rules (`EventRule.at`).
+    */
+  private def hand(event: dom.Event, target: dom.Node): Unit = {
+    val source      = event.asInstanceOf[js.Dynamic]
+    var node        = target
+    // The listener that hears of it later, if nobody does at once.
+    var paced: Rule = null
     val isAt        = event.target eq window
     var isWanted    = false
     var isStopped   = false
@@ -854,10 +917,11 @@ final class RemoteClient(
         val element = at.asInstanceOf[dom.Element]
         if (strictEquals(rule(0), event.`type`) && has(rule, AtWindow) == isWindow && isFor(rule, element, isOnIt)) {
           val place = if (isWindow) -numberOf(at) else numberOf(at)
-          if (rule.length > 3 && isInside(event.target, rule(3).asInstanceOf[String], if (isWindow) null else element)) refused.push(js.Array[js.Any](place, rule(3)))
+          if (rule.length > 3 && isNamed(rule(3).asInstanceOf[String]) && isInside(event.target, rule(3).asInstanceOf[String], if (isWindow) null else element)) refused.push(js.Array[js.Any](place, rule(3)))
           else {
             val key = event.`type` + " " + place
-            if (!has(rule, EventRule.OneAtATime)) isWanted = isWanted || !has(rule, EventRule.Silent)
+            if (rule.length > 4) paced = rule
+            else if (!has(rule, EventRule.OneAtATime)) isWanted = isWanted || !has(rule, EventRule.Silent)
             else if (waiting.has(key)) refused.push(js.Array[js.Any](place, ""))
             else {
               isWanted = true
@@ -873,7 +937,7 @@ final class RemoteClient(
       }
 
     while (node != null && !isStopped) {
-      reach(node, node eq target, isWindow = false)
+      reach(node, node eq event.target, isWindow = false)
       if (!event.bubbles) isStopped = true
       node = node.parentNode
     }
@@ -885,11 +949,13 @@ final class RemoteClient(
       // The echo of what the server did itself.
       isWanted = isWanted && isMoved(target.asInstanceOf[dom.Element])
     }
-    if (isWanted) {
+    if (isWanted || paced != null) {
       val message = details(event)
       message.on = if (target == null) 0 else numberOf(target)
       if (refused.length > 0) message.not = refused
-      if (Fast.asInstanceOf[js.Dynamic].includes(event.`type`).asInstanceOf[Boolean])
+      if (target != null && (event.target ne target)) message.inner = 1
+      if (!isWanted) hold(event.`type` + " " + message.on, message, paced)
+      else if (Fast.asInstanceOf[js.Dynamic].includes(event.`type`).asInstanceOf[Boolean])
         tellNewest(if (event.`type` == "scroll") event.`type` + numberOf(target) else event.`type`, message)
       else {
         // What waits happened before.
@@ -898,10 +964,36 @@ final class RemoteClient(
           waiting.set(key, said)
         }
         pending.clear()
+        release()
         tell(message)
         each(once)(key => waiting.set(key, said))
       }
     }
+  }
+
+  /** Tells `event` when no other one has come for as long as `rule` says, or at once and then one in each such time. */
+  private def hold(key: String, event: Event, rule: Rule): Unit = {
+    val before      = orNull(held.get(key))
+    val isThrottled = has(rule, EventRule.Throttle)
+    if (before != null && isThrottled) before.event = event
+    else {
+      if (before != null) window.clearTimeout(before.timer)
+      val waits = new Held(if (isThrottled) null else event)
+      held.set(key, waits)
+      waits.timer = window.setTimeout(() => {
+        val last = waits.event
+        if (orNull(held.get(key)) eq waits) held.delete(key)
+        if (last != null) if (isThrottled) hold(key, last, rule) else tell(last)
+      }, rule(4).asInstanceOf[Int])
+      if (isThrottled) tell(event)
+    }
+  }
+
+  /** Tells what is held: something else has happened, and it happened before. */
+  private def release(): Unit = held.forEach { (waits, _) =>
+    val event = waits.event
+    waits.event = null
+    if (event != null) tell(event)
   }
 
   /** Whether an event at `target` comes from a match of `selector`, or from below one, and that is within `outer`, or
@@ -1027,12 +1119,16 @@ final class RemoteClient(
       event.n = said
       val values = js.Array[js.Any]()
       typed.forEach { control =>
-        if (isNumbered(control)) {
-          values.push(js.Array[js.Any](numberOf(control), valueOf(control)))
-          of(control).told = said
+        // An island may take long to write down what it holds: not for something that the user has not done.
+        val waits = if (isNumbered(control)) orNull(held.get("input " + numberOf(control))) else null
+        if (waits == null || waits.event == null) {
+          typed.delete(control)
+          if (isNumbered(control)) {
+            values.push(written(control))
+            of(control).told = said
+          }
         }
       }
-      typed.clear()
       if (values.length > 0) event.values = values
       unseen.forEach(looking => if (looking.nodes(0).getClientRects().length > 0) measure(looking))
       if (news.size > 0) {
@@ -1044,6 +1140,30 @@ final class RemoteClient(
       undone.push(event)
       if (isMet) write(event)
     }
+
+  /** `[number, value]`, or what is new in a text of which the server has been told a long one: how much of its beginning and of its end is
+    * as it was, and what is between them.
+    */
+  private def written(control: dom.Element): js.Array[js.Any] = {
+    val extra  = of(control)
+    val number = numberOf(control)
+    val value  = valueOf(control)
+    val before = orNull(extra.said)
+    if (js.typeOf(value) != "string") js.Array[js.Any](number, value)
+    else {
+      val text = value.asInstanceOf[String]
+      extra.said = if (text.length < LongText) js.undefined else text
+      if (before == null) js.Array[js.Any](number, text)
+      else {
+        val most  = Math.min(before.length, text.length)
+        var start = 0
+        while (start < most && before.charAt(start) == text.charAt(start)) start += 1
+        var end = 0
+        while (end < most - start && before.charAt(before.length - 1 - end) == text.charAt(text.length - 1 - end)) end += 1
+        js.Array[js.Any](number, start, end, text.substring(start, text.length - end))
+      }
+    }
+  }
 }
 
 private object Native {
@@ -1083,9 +1203,12 @@ object RemoteClient {
     var values: js.Array[js.Any]
     var news: js.Array[js.Any]
     var not: js.Array[js.Any]
+    var inner: Int
   }
 
-  /** What a listener wants: its event's name, the flags of an `EventRule`, its keys, and the selector that it ignores. */
+  /** What a listener wants: its event's name, the flags of an `EventRule`, its keys, the selector that it ignores, and how many
+    * milliseconds its pause or its interval has, if it is an island's.
+    */
   private type Rule = js.Array[js.Any]
 
   /** Beside those flags: the listener is at the window. */
@@ -1119,8 +1242,15 @@ object RemoteClient {
     // The last event that told the value, and whether the user has changed it since the server set it.
     var told: js.UndefOr[Int]
     var edited: js.UndefOr[Boolean]
+    // The text that the server was told last, if it is long.
+    var said: js.UndefOr[String]
     // Where the server knows it to be scrolled to; at the start where it is not.
     var place: js.UndefOr[js.Array[Double]]
+  }
+
+  /** What waits for the end of a pause, `null` if it has been told by now. */
+  private final class Held(var event: Event) {
+    var timer: Int = 0
   }
 
   private final class Edit(val value: js.Any, val chosen: js.Array[Int])
@@ -1132,6 +1262,15 @@ object RemoteClient {
 
   /** A WebSocket's code for one that the server does not want. */
   final val Refused = 1008
+
+  /** A WebSocket's code for more than the server takes. */
+  private final val TooLong = 1009
+
+  /** How much is sent at once. A server's limit is 64 KiB, and a character may have three bytes. */
+  private final val PartLength = 16000
+
+  /** From how many characters on a text is told by what is new in it: `Edited.LongText` on the server. */
+  private final val LongText = 1024
 
   private val Fast = js.Array("scroll", "mousemove", "pointermove", "touchmove", "wheel", "drag", "dragover", "resize", "timeupdate")
 

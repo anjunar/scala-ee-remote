@@ -10,6 +10,7 @@ import com.anjunar.scalaee.ui.dsl.DslLayer.render
 import com.anjunar.scalaee.ui.forms.Form.form
 import com.anjunar.scalaee.ui.forms.Input.input
 import com.anjunar.scalaee.ui.forms.InputContainer.inputContainer
+import com.anjunar.scalaee.ui.forms.IslandInput.islandInput
 import com.anjunar.scalaee.ui.html.AttributeDsl.{id, id_=, lang, lang_=}
 import com.anjunar.scalaee.ui.html.Body.body
 import com.anjunar.scalaee.ui.html.Button.{button, buttonType}
@@ -95,6 +96,7 @@ final class Office(url: String, environment: UiEnvironment) extends Html {
         foreach(shown) { known =>
           li {
             routerLink(OfficePages(_.customer(known.id))) { text(known.name) {} }
+            text(" " + "★" * known.stars.toIntOption.getOrElse(0)) {}
             when(showsMail) { text(s" ${known.mail}") {} }
           }
         }
@@ -138,13 +140,16 @@ final class Office(url: String, environment: UiEnvironment) extends Html {
     val model = new CustomerForm
     model.name.set(customer.name)
     model.mail.set(customer.mail)
+    model.stars.set(customer.stars)
     val _ = form(model) { edited ?=>
       inputContainer("Name") { input(_.name) {} }
       inputContainer("Mail") { input(_.mail) {} }
+      // Filled by a program in the browser: for the page a field like the others.
+      islandInput("office-stars", HeadEntry.module(Office.StarsAddress))(_.stars) {}
       button("Save") { buttonType("submit") }
       on("submit", EventRule.prevent) { _ =>
         if (edited.validate()) {
-          inject[Customers].save(Customer(customer.id, model.name.get.trim, model.mail.get.trim))
+          inject[Customers].save(Customer(customer.id, model.name.get.trim, model.mail.get.trim, model.stars.get))
           Router.navigate(OfficePages(_.customers))
         }
       }
@@ -166,4 +171,10 @@ final class Office(url: String, environment: UiEnvironment) extends Html {
     press("Note in a second") { val _ = environment.dispatcher.schedule(1.second)(note()) }
     ul { id = "notepad"; foreach(lines)(line => li(text(line) {})) }
   }
+}
+
+object Office {
+
+  /** Where the server has the program of the island `office-stars`. */
+  val StarsAddress: String = "/office-stars.js"
 }

@@ -57,6 +57,21 @@ class OfficeSpec extends AnyFunSuite with BeforeAndAfterAll {
     page.close()
   }
 
+  test("what a program in the browser fills is a field of the form") {
+    val page  = signedIn("ada").open("/new")
+    val stars = page.one("office-stars")
+    assert(page.all("script[type=module]").flatMap(_.attribute("src")) == Seq("/office-stars.js"))
+    page.field("Name").enter("Lise")
+    stars.enter("4")
+    page.button("Save").click()
+    page.await(page.title == "Customers")
+    assert(page.one("#customers").text.contains("Lise ★★★★"))
+    page.link("Lise").click()
+    page.await(page.title == "Customer")
+    assert(page.one("office-stars").value == "4")
+    page.close()
+  }
+
   test("a page is one request, from its first turn to its end, whatever becomes of its connection") {
     val browser = signedIn("ada")
     val first   = browser.get("/?a=b")
@@ -89,6 +104,14 @@ class OfficeSpec extends AnyFunSuite with BeforeAndAfterAll {
     another.button("Note").click()
     assert(another.one("#notepad").text.isEmpty)
     Seq(page, beside, another).foreach(_.close())
+  }
+
+  test("a text that is longer than a message of the WebSocket may be comes whole") {
+    val page = signedIn("ada").open("/")
+    page.one("[name=line]").enter("ö" * 150_000)
+    page.button("Note").click()
+    assert(page.one("#notepad").text.length == 150_000)
+    page.close()
   }
 
   test("signing out ends all pages of the browser, and nobody else's") {

@@ -34,6 +34,9 @@ private[remote] final class RemoteTree(wake: () => Unit, private[remote] val aft
   private val unsaid   = mutable.LinkedHashSet.empty[RemoteWatch]
   private var names    = 0
 
+  // The long texts of its fields, as the browser has told them last.
+  private val texts    = mutable.HashMap.empty[Int, String]
+
   /** The elements that listen at the browser's window. */
   private[remote] val atWindow = mutable.LinkedHashSet.empty[RemoteElement]
 
@@ -68,6 +71,23 @@ private[remote] final class RemoteTree(wake: () => Unit, private[remote] val aft
     command { out => out.raw("[\"y\",").string(fragment.getOrElse("")).raw(']'); true }
 
   def element(number: Int): Option[RemoteElement] = known.get(number).collect { case element: RemoteElement => element }
+
+  /** The browser's user has made `told` of a field: a text, a choice, or what is new in a text that was long. Answers `false` where that
+    * cannot be, or where the page's long texts are more than `most` characters altogether by now.
+    */
+  def typed(number: Int, told: Any, most: Int): Boolean = element(number).forall { field =>
+    val value = told match {
+      case part: Edited => texts.get(number).flatMap(part.in)
+      case whole        => Some(whole)
+    }
+    texts.remove(number)
+    value.foreach {
+      case text: String if text.length >= Edited.LongText => texts(number) = text
+      case _                                              => ()
+    }
+    value.foreach(field.typed)
+    value.nonEmpty && texts.valuesIterator.map(_.length.toLong).sum <= most
+  }
 
   /** How many nodes the browser has. */
   def size: Int = known.size
@@ -141,6 +161,7 @@ private[remote] final class RemoteTree(wake: () => Unit, private[remote] val aft
     noted.clear()
     last = 0
     rules.clear()
+    texts.clear()
     watches.valuesIterator.foreach(_.shownAt = Nil)
     number(root)
     writeNodes(root.shownChildren, 0, root.shownChildren.length, out)
@@ -326,6 +347,7 @@ private[remote] final class RemoteTree(wake: () => Unit, private[remote] val aft
 
   private def forget(node: RemoteNode): Unit = {
     known.remove(node.number)
+    texts.remove(node.number)
     node.number = 0
     lookAgain(node)
     node match {
@@ -361,6 +383,20 @@ private[remote] final class RemoteTree(wake: () => Unit, private[remote] val aft
       }
     }
   }
+}
+
+/** What is new in a text of which the browser has told before: how much of its beginning and of its end is as it was, and what is between
+  * them by now. So a sentence that is typed into a long document is a message of a sentence.
+  */
+private[remote] final class Edited(start: Int, end: Int, text: String) {
+  def in(before: String): Option[String] =
+    Option.when(start.toLong + end <= before.length)(before.substring(0, start) + text + before.substring(before.length - end))
+}
+
+private[remote] object Edited {
+
+  /** From how many characters on a text is told by what is new in it. The browser's program has the same number. */
+  final val LongText = 1024
 }
 
 private[remote] object RemoteTree {

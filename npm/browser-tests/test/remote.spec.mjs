@@ -293,6 +293,19 @@ test('a server that knows the page no more makes a new one, and gets what the us
   expect(await page.evaluate(() => remoteFixtures.sent())).toEqual(['kept|this as well|sealed|true']);
 });
 
+test('a server that is new sets a field that the user has changed long before', async ({ page }) => {
+  await open(page);
+  for (let i = 0; i < 5; i++) await page.click('#add');
+  await page.fill('#subject', 'mine');
+  await page.click('#clear');
+  await expect(page.locator('#subject')).toHaveValue('');
+  await page.evaluate(() => { remoteFixtures.restart(); remoteFixtures.cut(true); });
+  await page.waitForFunction(() => remoteFixtures.pagesMade() === 1);
+  await connected(page);
+  await page.click('#template');
+  await expect(page.locator('#subject')).toHaveValue('From a template');
+});
+
 test('what is typed before the connection is there is not lost', async ({ page }) => {
   await page.goto('/remote?wait');
   await page.waitForFunction(() => window.remoteFixtures);

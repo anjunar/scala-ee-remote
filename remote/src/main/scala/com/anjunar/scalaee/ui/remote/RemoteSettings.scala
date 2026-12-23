@@ -23,11 +23,16 @@ final class RemoteSettings private (
     /** The path of the deployment's servlet `RemoteFiles`, or `""` where the pages have no files. */
     val files: String,
     /** What closes the state that a page's browser keeps for the next one, if it does. */
-    val states: Option[RemoteStates]
+    val states: Option[RemoteStates],
+    /** How many characters the long texts may have altogether that the user of a page has in its fields. A browser that tells more has no page
+      * any more, and shows what there was.
+      */
+    val longestText: Int
 ) {
   def withKeepFor(value: FiniteDuration): RemoteSettings = copy(keepFor = value)
   def withMaxPages(value: Int): RemoteSettings           = copy(maxPages = value)
   def withLoadFor(value: FiniteDuration): RemoteSettings = copy(loadFor = value)
+  def withLongestText(characters: Int): RemoteSettings   = copy(longestText = characters)
 
   /** `make` answers a new environment for each page, as `UiServer.environment` does. */
   def withEnvironment(make: String => UiEnvironment): RemoteSettings = copy(environment = make)
@@ -48,12 +53,14 @@ final class RemoteSettings private (
       environment: String => UiEnvironment = environment,
       scope: (String, Session) => RemoteScope = scope,
       files: String = files,
-      states: Option[RemoteStates] = states
-  ): RemoteSettings = new RemoteSettings(keepFor, maxPages, loadFor, environment, scope, files, states)
+      states: Option[RemoteStates] = states,
+      longestText: Int = longestText
+  ): RemoteSettings = new RemoteSettings(keepFor, maxPages, loadFor, environment, scope, files, states, longestText)
 }
 
 object RemoteSettings {
 
-  /** Kept for 30 seconds, 10,000 pages at once, 5 seconds to load. */
-  val default: RemoteSettings = new RemoteSettings(30.seconds, 10_000, 5.seconds, _ => UiServer.environment(), (_, _) => RemoteScope.none, "", None)
+  /** Kept for 30 seconds, 10,000 pages at once, 5 seconds to load, 4 million characters. */
+  val default: RemoteSettings =
+    new RemoteSettings(30.seconds, 10_000, 5.seconds, _ => UiServer.environment(), (_, _) => RemoteScope.none, "", None, 4 * 1024 * 1024)
 }

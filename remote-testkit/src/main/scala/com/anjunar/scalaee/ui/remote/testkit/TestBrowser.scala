@@ -1,5 +1,7 @@
 package com.anjunar.scalaee.ui.remote.testkit
 
+import com.anjunar.scalaee.ui.remote.RemoteEndpoint
+
 import java.net.http.{HttpClient, HttpRequest, HttpResponse, WebSocket, WebSocketHandshakeException}
 import java.net.{URI, URLDecoder, URLEncoder}
 import java.nio.charset.StandardCharsets.UTF_8
@@ -110,7 +112,7 @@ final class TestBrowser(address: String) {
         }
       new TestPage.Wire {
         // One after the other, as a WebSocket of the JDK's wants it. A connection that is over by now says so itself.
-        def send(text: String): Unit = opened.foreach(socket => socket.sendText(text, true).exceptionally(_ => null).join())
+        def send(text: String): Unit = opened.foreach(socket => RemoteEndpoint.inParts(text).foreach(socket.sendText(_, true).exceptionally(_ => null).join()))
         def close(): Unit            = opened.foreach(_.sendClose(WebSocket.NORMAL_CLOSURE, "").exceptionally(_ => null).join())
       }
     }

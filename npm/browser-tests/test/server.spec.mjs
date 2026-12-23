@@ -62,6 +62,36 @@ test('a page of the application works on the server, from the request to the for
   expect(await visit(page)).toBe(before);
 });
 
+test('an island is filled by its program, in a page that is loaded and in one that is gone to', async ({ page }) => {
+  await signIn(page, 'ada');
+  await page.goto(`${office.address}/new`);
+  await connected(page);
+  await page.fill('[name=name]', 'Lise');
+  await page.getByLabel('3 of 5 stars').click();
+  await press(page, 'Save');
+  await expect(page.locator('#customers')).toContainText('Lise ★★★');
+  await expect(page.locator('script[type=module]')).toHaveCount(0);
+  await page.getByText('Lise', { exact: true }).click();
+  await expect(page.locator('office-stars')).toHaveText('★★★☆☆');
+  await page.getByLabel('5 of 5 stars').click();
+  // The page that is made for the reload has it, and the island gets it from there.
+  await expect.poll(() => kept(page)).not.toBeNull();
+  await page.reload();
+  await connected(page);
+  await expect(page.locator('office-stars')).toHaveText('★★★★★');
+  await press(page, 'Save');
+  await expect(page.locator('#customers')).toContainText('Lise ★★★★★');
+});
+
+test('a text that is longer than a message of the WebSocket may be comes whole', async ({ page }) => {
+  await signIn(page, 'ada');
+  const before = await visit(page);
+  await page.fill('[name=line]', 'ö'.repeat(150000));
+  await press(page, 'Note');
+  await expect.poll(() => page.locator('#notepad li').evaluate(line => line.textContent.length)).toBe(150000);
+  expect(await visit(page)).toBe(before);
+});
+
 test('the pages of a browser share its session, in a timer as well', async ({ page, context }) => {
   await signIn(page, 'ada');
   const beside = await context.newPage();

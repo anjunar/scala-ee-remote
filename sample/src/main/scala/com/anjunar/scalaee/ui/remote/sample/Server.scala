@@ -17,6 +17,7 @@ import com.anjunar.scalaee.ui.ssr.UiServer
 import com.anjunar.scalaee.websocket.ServerEndpoint
 import com.anjunar.scalaee.websocket.container.WebSocketDeploymentInfo
 
+import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.Path
 import scala.concurrent.Await
 import scala.concurrent.duration.DurationInt
@@ -79,13 +80,18 @@ private object SignIn extends HttpFilter {
     }
 }
 
-/** The first answer of each page, and the program that takes over from there. */
+/** The first answer of each page, the program that takes over from there, and that of an island. */
 private final class Documents(pages: Pages) extends HttpServlet {
+  private val stars = new String(getClass.getResourceAsStream(Office.StarsAddress).readAllBytes, UTF_8)
+
   override protected def doGet(request: HttpServletRequest, response: HttpServletResponse): Unit =
     if (request.servletPath == s"/${RemoteClient.fileName}") {
       response.contentType = "text/javascript; charset=utf-8"
       response.setHeader("Cache-Control", "public, max-age=31536000, immutable")
       response.writer.write(RemoteClient.source)
+    } else if (request.servletPath == Office.StarsAddress) {
+      response.contentType = "text/javascript; charset=utf-8"
+      response.writer.write(stars)
     } else {
       response.contentType = "text/html; charset=utf-8"
       response.setHeader("Cache-Control", "no-store")

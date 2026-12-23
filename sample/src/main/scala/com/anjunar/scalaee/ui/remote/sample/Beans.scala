@@ -10,12 +10,13 @@ import java.util.concurrent.ConcurrentSkipListMap
 import java.util.concurrent.atomic.AtomicInteger
 import scala.jdk.CollectionConverters.*
 
-final case class Customer(id: Int, name: String, mail: String)
+final case class Customer(id: Int, name: String, mail: String, stars: String = "")
 
 /** What the form edits. */
 @reflect final class CustomerForm {
   @NotBlank(message = "A customer has a name.") @Size(max = 40) val name: Property[String] = Property("")
   @Email(message = "That is no mail address.") val mail: Property[String]                  = Property("")
+  val stars: Property[String]                                                             = Property("")
 }
 
 /** The application's service; in a real one it has the transactions of a database. */

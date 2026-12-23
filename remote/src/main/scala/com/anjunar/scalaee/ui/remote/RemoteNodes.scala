@@ -141,7 +141,7 @@ private[remote] final class RemoteElement(name: String, tree: RemoteTree) extend
 
   /** What the browser's user made of this control. It is not noted: the browser shows it already. */
   private[remote] def typed(value: Any): Unit =
-    if (isOneOf(tagName, Controls) && !isDisabled && !property[Any]("readOnly").contains(true)) {
+    if (isControl && !isDisabled && !property[Any]("readOnly").contains(true)) {
       value match {
         case text: String =>
           textAreaContent match {
@@ -162,7 +162,7 @@ private[remote] final class RemoteElement(name: String, tree: RemoteTree) extend
   /** Whether the browser would keep the user from this element: a message that says otherwise is not from our client. */
   private[remote] def isDisabled: Boolean = {
     def isOff(element: RemoteElement): Boolean =
-      isOneOf(element.tagName, CanBeDisabled) && element.property[Any]("disabled").contains(true)
+      (element.isIsland || isOneOf(element.tagName, CanBeDisabled)) && element.property[Any]("disabled").contains(true)
     def isInOffFieldset(element: Option[SsrHostElement]): Boolean = element match {
       case Some(above: RemoteElement) =>
         above.tagName.equalsIgnoreCase("fieldset") && isOff(above) || isInOffFieldset(above.parentElement)
@@ -254,14 +254,21 @@ private[remote] final class RemoteElement(name: String, tree: RemoteTree) extend
 
   // --------------------------------------------------------------------------------------------------------- events
 
+  /** Filled by a program in the browser (16.13): a custom element. It may be a field, and long to write down. So the browser asks it
+    * only once a listener's pause is over, or when the user does something else.
+    */
+  private def isIsland: Boolean                      = tagName.indexOf('-') > 0
+  override private[ui] def pacesEvents: Boolean      = isIsland
+  private def isControl: Boolean                     = isIsland || isOneOf(tagName, Controls)
+
   override def on(eventName: String)(handler: UiEvent => Unit): Subscription = on(eventName, EventRule.any)(handler)
 
   override def on(eventName: String, rule: EventRule | ReadOnlyProperty[EventRule])(handler: UiEvent => Unit): Subscription =
-    listen(new Listener(eventName, rule, handler, isAtWindow = false))
+    listen(new Listener(eventName, rule, handler, isAtWindow = false, pacesEvents))
 
   override def onWindow(eventName: String, rule: EventRule | ReadOnlyProperty[EventRule])(handler: UiEvent => Unit): Subscription = {
     tree.atWindow += this
-    listen(new Listener(eventName, rule, handler, isAtWindow = true))
+    listen(new Listener(eventName, rule, handler, isAtWindow = true, pacesEvents))
   }
 
   private def listen(listener: Listener): Subscription = {
@@ -297,8 +304,8 @@ private[remote] final class RemoteElement(name: String, tree: RemoteTree) extend
 
   /** What an event says of the element that listens to it. */
   private[remote] def fieldValue: String = property[Any]("value") match {
-    case Some(text: String) if isOneOf(tagName, Controls) => text
-    case _                                                => ""
+    case Some(text: String) if isControl => text
+    case _                               => ""
   }
 
   // ------------------------------------------------------------------------------------- what only a browser knows and can
@@ -396,7 +403,8 @@ private[remote] object RemoteElement {
       val eventName: String,
       val rule: EventRule | ReadOnlyProperty[EventRule],
       val handler: UiEvent => Unit,
-      val isAtWindow: Boolean
+      val isAtWindow: Boolean,
+      isPacedThere: Boolean
   ) {
 
     /** The rule that holds now. A form is sent to the page alone, and once until that has answered. */
@@ -405,23 +413,25 @@ private[remote] object RemoteElement {
       if (eventName == "submit") now.prevent.oneAtATime else now
     }
 
-    /** `[name, flags, keys, ignored]`, shorter where the rest is empty, and the name alone where all of it is; nothing at
-      * all of a listener that wants nothing. What a run of events comes down to is left to the page.
+    /** `[name, flags, keys, ignored, pace]`, shorter where the rest is empty, and the name alone where all of it is; nothing at
+      * all of a listener that wants nothing. What a run of events comes down to is left to the page, but for an island's.
       */
     def written: String = {
       val now   = current
-      val flags = now.flags & ~(EventRule.Debounce | EventRule.Throttle) | (if (isAtWindow) AtWindow else 0)
+      val pace  = if (isPacedThere) now.pace else 0
+      val flags = (if (pace > 0) now.flags else now.flags & ~(EventRule.Debounce | EventRule.Throttle)) | (if (isAtWindow) AtWindow else 0)
       val out   = new JsonText
       if (now.isNever) ""
       else if (flags == 0 && now.keys.isEmpty && now.ignored.isEmpty) out.string(eventName).toString
       else {
         out.raw('[').string(eventName).raw(',').number(flags)
-        if (now.keys.nonEmpty || now.ignored.nonEmpty) {
+        if (now.keys.nonEmpty || now.ignored.nonEmpty || pace > 0) {
           out.raw(",[")
           now.keys.zipWithIndex.foreach { (key, i) => if (i > 0) out.raw(','); out.string(key) }
           out.raw(']')
         }
-        if (now.ignored.nonEmpty) out.raw(',').string(now.ignored)
+        if (now.ignored.nonEmpty || pace > 0) out.raw(',').string(now.ignored)
+        if (pace > 0) out.raw(',').number(pace)
         out.raw(']').toString
       }
     }

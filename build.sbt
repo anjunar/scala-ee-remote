@@ -86,7 +86,7 @@ lazy val remoteClient = project
     notPublished,
     libraryDependencies += "org.scala-js" %% "scalajs-dom" % scalajsDomV,
     scalaJSUseMainModuleInitializer := true,
-    // 10 KB compressed instead of 16 or more. Scala.js gives the Closure compiler up some day; whatever minifies then can stand here.
+    // 11 KB compressed instead of 17 or more. Scala.js gives the Closure compiler up some day; whatever minifies then can stand here.
     Compile / fullLinkJS / scalaJSLinkerConfig ~= closureCompiled
   )
 @scala.annotation.nowarn("cat=deprecation")

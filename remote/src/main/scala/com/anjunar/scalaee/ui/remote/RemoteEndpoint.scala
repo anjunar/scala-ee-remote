@@ -13,13 +13,16 @@ import scala.util.control.NonFatal
   * }}}
   *
   * It is a WebSocket endpoint like any other: made for each connection by the deployment's factory, with the handshake,
-  * the origins and the limits of the deployment. A message of a browser has to fit into its longest text message.
+  * the origins and the limits of the deployment. What a browser says at once has no more than 48 KiB.
   */
 abstract class RemoteEndpoint(ui: RemoteUi) {
 
   // The connection's callbacks run one after the other.
   private var page: Option[RemotePage]             = None
   private var connection: Option[RemoteConnection] = None
+
+  /** What is there of a message that comes in parts. */
+  private var parts = new java.lang.StringBuilder
 
   /** Who is asking, from the connection's handshake. A page is given back only to the caller who opened it: what is `==`
     * to the first answer. That is what a [[RemoteHandshake]] has read; without one nobody is told apart, and the page's
@@ -32,13 +35,31 @@ abstract class RemoteEndpoint(ui: RemoteUi) {
 
   @OnMessage
   final def message(text: String, session: Session): Unit = {
+    page.foreach(_.heardFrom())
+    if (!text.startsWith(RemoteEndpoint.Part) && !text.startsWith(RemoteEndpoint.LastPart)) take(text, session)
+    // Written as JSON a text may be twice as long.
+    else if (parts.length + text.length > 2L * ui.settings.longestText) session.close(CloseReason(RemoteConnection.TooLong, "more than a page takes"))
+    else {
+      val _ = parts.append(text, 1, text.length)
+      if (text.startsWith(RemoteEndpoint.Part)) pong(session)
+      else {
+        val whole = parts.toString
+        parts = new java.lang.StringBuilder
+        take(whole, session)
+      }
+    }
+  }
+
+  /** The browser hears that somebody is there, also while a long message is on its way. */
+  private def pong(session: Session): Unit = { val _ = session.sendText("""{"pong":true}""") }
+
+  private def take(text: String, session: Session): Unit = {
     val parsed =
       try Engine.parseJson(text)
       catch { case NonFatal(_) => null }
-    page.foreach(_.heardFrom())
     parsed match {
       case RemoteEndpoint.Message(message) =>
-        if (message.has("ping")) { val _ = session.sendText("""{"pong":true}""") }
+        if (message.has("ping")) pong(session)
         else if (message.has("seen")) page.foreach(_.seen(message.int("seen")))
         else if (message.has("open")) open(message, session)
         else if (message.has("leave")) page.foreach(_.end())
@@ -74,11 +95,31 @@ private object RemoteEndpoint {
   final class Connection(session: Session) extends RemoteConnection {
     def send(text: String): Unit = { val _ = session.sendText(text) }
 
-    // 4000 to 4999 are an application's own; the client takes any of them for a reason to come back. With 1008 the
-    // container closes what a signed-in user has open when the session ends, and the client loads the document again.
-    def close(reason: String, isForGood: Boolean): Unit =
-      session.close(CloseReason(if (isForGood) CloseCodes.ViolatedPolicy else CloseCode(4000), reason))
+    def close(reason: String, code: CloseCode): Unit = session.close(CloseReason(code, reason))
   }
+
+  private val Part     = "+"
+  private val LastPart = "="
+
+  /** A message as a browser sends it: in parts if it is long, each with a mark before it. The limit of a deployment is 64 KiB unless it sets
+    * another, and a character may have three bytes.
+    */
+  private[remote] def inParts(message: String): Vector[String] =
+    if (message.length <= PartLength) Vector(message)
+    else {
+      def cut(from: Int): Vector[String] = {
+        val end = from + PartLength
+        if (end >= message.length) Vector(LastPart + message.substring(from))
+        else {
+          // Both halves of a character go together.
+          val until = if (Character.isHighSurrogate(message.charAt(end - 1))) end - 1 else end
+          (Part + message.substring(from, until)) +: cut(until)
+        }
+      }
+      cut(0)
+    }
+
+  private final val PartLength = 16000
 
   /** A message with its members, whatever they are: a browser can send anything. */
   final class Message(members: Map[?, ?]) {
@@ -107,7 +148,10 @@ private object RemoteEndpoint {
         target = int("on"),
         kind = text("type"),
         number = int("n"),
-        values = list("values").collect { case Vector(number, value) => whole(number) -> value },
+        values = list("values").collect {
+          case Vector(number, value)                    => whole(number) -> value
+          case Vector(number, start, end, text: String) => whole(number) -> new Edited(whole(start), whole(end), text)
+        },
         news = list("news").collect { case told: Vector[?] if told.nonEmpty => whole(told.head) -> told.tail.map(real) },
         url = Some(text("url")).filter(_.startsWith("/")),
         bubbles = !flag("alone"),
@@ -124,7 +168,8 @@ private object RemoteEndpoint {
         detail = text("data"),
         scrollTop = number("top"),
         scrollLeft = number("left"),
-        refused = list("not").collect { case Vector(number, why: String) => real(number).toInt -> why }
+        refused = list("not").collect { case Vector(number, why: String) => real(number).toInt -> why },
+        isInner = flag("inner")
       )
   }
 

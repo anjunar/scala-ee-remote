@@ -23,7 +23,7 @@ class UiEndpoint(ui: RemoteUi) extends RemoteEndpoint(ui)
 head.bind(RemoteClient.script(src = s"/${RemoteClient.fileName}", socket = "/ui"))
 ```
 
-An application on Remote is one JVM project: pages of the browser's components, a server, and what the server has anyway, such as a database. It compiles nothing to JavaScript and has no REST interface between its page and its data. The browser gets one program of about 9 KB (Brotli; 10 KB with gzip), the same for every application, and that program knows no component and no application.
+An application on Remote is one JVM project: pages of the browser's components, a server, and what the server has anyway, such as a database. It compiles nothing to JavaScript and has no REST interface between its page and its data. The browser gets one program of about 10 KB (Brotli; 11 KB with gzip), the same for every application, and that program knows no component and no application.
 
 What it is good for, and what not: pages for people who are connected, forms, lists, administration, everything that shows a server's data. Not a page that has to work without a connection, that answers a pointer while it moves (drawing, games, dragging), or whose visitors are too many to keep a page of each in memory. There the components run in the browser, as they do without Remote, and they are the same components.
 
@@ -59,9 +59,10 @@ JSON messages over a WebSocket. Both directions are queues with numbers. The pag
 | From the browser | |
 |---|---|
 | `{"open": url, "token"?, "last"?, "state"?, "cookies"?}` | First: a page at this address, or the one with this token, of which message `last` arrived, and what the page before has left behind (16.12). Of the cookies those alone in which lists keep their position |
-| `{"n", "on", "type", "values"?, "news"?, "not"?, …}` | Event `n` at node `on`, or at the window where that is 0, with the control values that changed since the last one and what the watches tell (16.8), and what it says about keys, pointer and scroll position. `not` names the listeners on its way that it does not count for: a selector that it came from, or `""` for one that is still busy |
+| `{"n", "on", "type", "values"?, "news"?, "not"?, …}` | Event `n` at node `on`, or at the window where that is 0, with the control values that changed since the last one and what the watches tell (16.8), and what it says about keys, pointer and scroll position. `not` names the listeners on its way that it does not count for: a selector that it came from, or `""` for one that is still busy; `inner` says that it happened in something that the page knows nothing of (16.13). A long text comes as what is new in it |
 | `{"n", "type": "#", "news"}` | What the watches tell, without an event |
 | `{"n", "url"}` | Back or Forward led here |
+| `+…`, `=…` | A part of a long message, and its last (16.13) |
 | `{"seen": n}`, `{"ping": 1}`, `{"leave": 1}` | Message `n` arrived; somebody is there; the user goes for good |
 
 | From the server | |
@@ -69,7 +70,7 @@ JSON messages over a WebSocket. Both directions are queues with numbers. The pag
 | `{"n", "token", "tree", "renew"?, "do"}` | A whole page, and after how many milliseconds to come over a new connection (16.9). Nodes are counted in the order of the document, on both sides, so none needs its number in the message |
 | `{"n", "done"?, "do"?}` | Event `done` is finished; operations: insert or move, remove, text, attributes, styles, properties, listeners, address and back, scroll of the page and of an element, bring into sight, focus, cookie, a file to save, a watch and its end |
 | `{"keep": text}` | For the page that follows (16.12); nothing any more if it is empty |
-| `{"resumed": true, "done"}`, `{"failed": true}`, `{"pong": true}` | The page is still there; it cannot be made |
+| `{"resumed": true, "done"}`, `{"failed": true}`, `{"pong": true}` | The page is still there; it cannot be made; the server is there |
 
 * **An event brings the values along.** A handler that reads a control sees what the user saw when they clicked. Values are applied before the handlers run.
 * **The server knows what the user typed.** A value that comes back as the same is no operation, so an answer never overwrites what was typed after it.
@@ -97,7 +98,7 @@ In a local page they do the same. A rule goes to the browser with the listener, 
 | Does not work in Remote | Instead |
 |---|---|
 | Dragging: a table's column by its header or its edge, a window by its bar or its corner; fitting a column to its content; centring a window by measure | A table's columns move by Alt+Shift+Arrow and change their width by the arrow keys at the edge, as they do everywhere. CSS for windows |
-| Canvas, clipboard, WebAuthn, anything on `dom.*`; the islands of Scala EE UI, whose elements stay empty | A program of the page's own beside Remote's, on an element that the tree leaves alone, is possible and not designed yet |
+| Canvas, clipboard, WebAuthn, anything on `dom.*` | An island (16.13) |
 | A plain file input: the page hears that one was chosen, not its content | `fileUpload` (16.11) |
 
 ### 16.5 Address, Back and Forward
@@ -202,9 +203,23 @@ A page ends with its components: after a reload, after `keepFor`, with the serve
 
 Never in it: a password, a code, a card's data, and any field with `Control.secret()`. It has 32,000 characters at the most, since the browser brings it in one message; beyond that the largest entry stays out. The first answer after a reload does not know it yet: what comes back is there when the page is connected.
 
-### 16.13 Not in it
+### 16.13 Islands and long texts
 
-JavaFX, Android and iOS as a remote client. The protocol knows elements and attributes; for a toolkit it would need a vocabulary of its own. Pages that are part local and part remote. A page that moves to another server.
+An editor, a map, a chart: what draws at the speed of the hand runs in the browser, as a program of the application's or of a library. The page has an element for it, `island(…)` or, as a field of a form, `islandInput(…)`, and gives it properties and hears its events. That is Scala EE UI's own word for it (its 16.8), and a page says the same here as in the browser.
+
+**For Remote an island is a field by its name with a hyphen.** It has a `value` if it wants to, and `disabled` and `readOnly` are looked at again on the server. What is in it is its program's: no node of it is counted, and a page that takes over a document leaves it alone. Its code is in the head as long as an island is there, `HeadEntry.module(address)`, and the application serves it like the program of Remote itself.
+
+**What happens inside is the island's first.** The program of Remote hears of every event at the window before anybody else does, and lets go of one from inside an island until that has come out of it: an Escape that has closed the editor's own menu, and was stopped there, does not close the page's window. What comes out counts for the listeners as if it had happened at the island, but not for one that wants `onlySelf`.
+
+**It is asked for its value when somebody needs it.** To write down a document takes longer than a key. So the value goes when the pause of the island's listener is over, half a second for an `islandInput`, or with what the user does next; not with a scroll, or with a size that has changed.
+
+**A long text goes once.** From 1024 characters on, both sides remember the text that the browser told last. Of the next one it says how much of the beginning and of the end is as it was, and what is new between them, `[node, start, end, text]`: a sentence that is typed into a document of a megabyte is a message of a sentence. That is so for every field. A message of more than 16,000 characters comes in parts, `+…`, and the last as `=…`; the page answers each, so that nobody takes the connection for dead over a slow line, and no deployment has to raise the limit of its WebSocket. `RemoteSettings.longestText` is how much the long texts of a page may be altogether, 4 million characters. Beyond that the page ends with 1009, and the browser does not come again, since it would say the same: `data-ui-remote` is `over`, and what was written can be copied.
+
+**A page that is made again leaves the island standing.** After a restart of the server it goes on as it is, with its cursor and what can be undone, and the new page gets its value. After a reload it is filled anew, and has its text if the form has (16.12).
+
+### 16.14 Not in it
+
+JavaFX, Android and iOS as a remote client. The protocol knows elements and attributes; for a toolkit it would need a vocabulary of its own. Components of the page inside an island. A page that moves to another server.
 
 ---
 

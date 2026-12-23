@@ -4,7 +4,7 @@ Pages of [Scala EE UI](https://github.com/anjunar/scala-ee-ui) that live on the 
 fast and readable without JavaScript. Then the browser connects over a WebSocket and takes over the markup that is there, and
 from then on it shows the page and tells what its user does. A handler runs on the server, next to the database. The
 application is one JVM project: it compiles nothing to JavaScript and has no REST interface for its own pages. The browser
-gets one ready-made program of 10 KB with gzip, the same for every application.
+gets one ready-made program of 11 KB with gzip, the same for every application.
 
 Scala EE Remote is a member of the [Scala EE family](https://docs.anjunar.com/en/start/family), Jakarta EE's concepts in
 Scala 3. The family's entry on GitHub, with a link to every library: [anjunar/scala-ee](https://github.com/anjunar/scala-ee)
@@ -118,6 +118,25 @@ text(upload.progress.map(_.fold("")(file => s"${file.name}: ${file.received * 10
 `upload.problem` says why a file has not come. A file may have 10 MB if `maxSize` says nothing else, and no more than the deployment's
 `maxEntitySize` lets through.
 
+## What runs in the browser
+
+An editor, a map, a chart is an island: an element that a program in the browser fills. The page gives it properties and hears its
+events, and one with a `value` is a field of a form:
+
+```scala
+island("sales-chart", HeadEntry.module("/charts.js")) {
+  give("points", points.map(_.asJson))
+  on("picked")(event => month.set(event.detail))
+}
+islandInput("office-stars", HeadEntry.module("/office-stars.js"))(_.stars) {}
+```
+
+Any custom element will do. One in Scala.js is filled with `IslandElement.define` of Scala EE UI; the sample's
+[stars](sample/src/main/resources/office-stars.js) are some lines of JavaScript. The application serves the program, as it does Remote's.
+
+A field may hold long texts: of one that the server knows it gets only what is new. `RemoteSettings.withLongestText` is the limit, 4 million
+characters for all long texts of a page. The page of a browser that tells more ends, and `data-ui-remote` at the document's root is `over`.
+
 ## What the user has not saved
 
 A page that is made again, after a reload or a restart of the server, begins with what the user had entered in its forms and with
@@ -153,14 +172,14 @@ page.await(page.title == "Customers")
 
 A second window is `browser.open` again, another user another `TestBrowser`. `page.lose()` and `comeBack()` break the connection,
 `remake()` is a restart of the server, `reload()` a reload. `field.attach(TestFile("new.csv", "text/csv", "..."))` chooses a file, and `page.takeFiles()`
-has those that the page gave. `TestPage(ui, "/new")` does without a server. The sample's
+has those that the page gave. An island is a field, and `element.fire("picked", "May")` one of its events. `TestPage(ui, "/new")` does without a server. The sample's
 [tests](sample/src/test/scala/com/anjunar/scalaee/ui/remote/sample/OfficeSpec.scala) show it all.
 
 The design, with the reasons for it and what it costs, is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## What it does not have
 
-The Remote on `master` has these, and this one does not: islands, pages that sleep while nobody uses them, dragging and windows that move, and `remoteCheck`.
+The Remote on `master` has these, and this one does not: pages that sleep while nobody uses them, dragging and windows that move, and `remoteCheck`.
 
 ## Building from source
 
