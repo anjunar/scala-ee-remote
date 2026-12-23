@@ -1,5 +1,7 @@
 # Changelog
 
+## 0.11.0 (not released)
+
 ## 0.10.0 (2026-12-23)
 
 * **The earlier Remote is back as the base**: the code of `scala-ee-ui-remote` from Scala EE UI's repository as it was at
