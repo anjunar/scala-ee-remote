@@ -1,26 +1,47 @@
-import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
 
-const target = name => fileURLToPath(new URL('../../target/' + name, import.meta.url));
-
-/** Starts the test server (remote-tests) at this port; resolves when it listens. With REMOTE_TEST_SERVER=native it is the
-  * native image that native.mjs has built. */
-export function startServer(port, options = []) {
-  const program = process.env.REMOTE_TEST_SERVER === 'native' ? [target('native/test-server')]
-    : [process.env.JAVA_HOME ? `${process.env.JAVA_HOME}/bin/java` : 'java', '-cp', readFileSync(target('test-server.classpath'), 'utf8')];
-  const main = program.length > 1 ? ['com.anjunar.scalaee.remote.tests.TestServer'] : [];
-  const java = spawn(program[0], ['-Xmx256m', ...options, ...program.slice(1), ...main, String(port), target('player-tests/main.js')],
-    { stdio: ['pipe', 'pipe', 'inherit'] });
-  /** As a deployment stops it: the server says goodbye. `kill` is a power cut. */
-  java.stop = () => new Promise(resolve => { java.on('exit', resolve); java.stdin.end(); });
-  return new Promise((resolve, reject) => {
-    java.stdout.on('data', data => { if (String(data).includes('listening')) resolve(java); });
-    java.on('exit', code => reject(new Error(`The test server ended with ${code}.`)));
-  });
-}
-
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const java = await startServer(process.argv[2] ?? 4193);
-  for (const signal of ['SIGINT', 'SIGTERM', 'exit']) process.on(signal, () => { java.kill(); if (signal !== 'exit') process.exit(); });
-}
+// The test server. The application is the Scala.js module that `sbt browserTests/fastLinkJS` links into
+// target/browser-tests: a page and its browser in one document, with a connection in memory between them.
+const output = new URL('../../target/browser-tests/', import.meta.url);
+// Fail loudly if the actual Scala.js test application has not been linked.
+await readFile(new URL('main.js', output));
+const { remoteServer } = await import(new URL('main.js', output));
+const html = `<!doctype html><html><body><div id="root"></div><script type="module">
+import { listFixtures } from '/main.js';
+window.listFixtures = listFixtures;
+</script></body></html>`;
+// Scala EE UI Remote: the page's first markup from here, then its browser program and the page itself in the document,
+// with a connection in memory between them that begins `delay` milliseconds long.
+const remoteBoot = `import { remoteFixtures } from '/main.js';
+window.remoteFixtures = remoteFixtures;
+const asked = new URLSearchParams(location.search);
+if (!asked.has('wait')) remoteFixtures.start(0, asked.get('wake'));
+`;
+const server = createServer(async (req, res) => {
+  const path = new URL(req.url, 'http://127.0.0.1').pathname;
+  if (path === '/remote' || path.startsWith('/remote/')) {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.end(await remoteServer.render(req.url));
+    return;
+  }
+  if (path === '/remote-boot.js') {
+    res.setHeader('Content-Type', 'text/javascript');
+    res.end(remoteBoot);
+    return;
+  }
+  if (path === '/') {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.end(html);
+    return;
+  }
+  if (!/^\/[A-Za-z0-9_.-]+\.js$/.test(path)) {
+    res.writeHead(404).end();
+    return;
+  }
+  try {
+    res.setHeader('Content-Type', 'text/javascript');
+    res.end(await readFile(new URL(path.slice(1), output)));
+  } catch { res.writeHead(404).end(); }
+});
+server.listen(4187, '127.0.0.1');

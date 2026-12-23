@@ -1,134 +1,192 @@
-import { test as base, expect } from '../strict.mjs';
-import { network } from '../network.mjs';
-import { startServer } from '../server.mjs';
+import { test, expect } from '@playwright/test';
 
-// Islands: elements of a page of the server's that a program in the browser fills (docs/ARCHITECTURE.md 7.6; remote-tests
-// TestIslands). The server gives out the program.
+// Islands in a page of a server's (ARCHITECTURE 16.13): `test-note` of RemoteFixtures, a text to edit that a program in the
+// browser fills, and beside it a field of its own that is nobody's business.
 
-const test = base.extend({
-  net: async ({}, use) => { const net = await network(); await use(net); net.close(); },
-});
-const host = page => page.locator('[data-remote-state]');
-const notice = page => page.locator('.scala-ee-remote-notice');
-const note = page => page.locator('#note textarea');
-const isState = (page, state, options) => expect(host(page)).toHaveAttribute('data-remote-state', state, options);
-let keys = 0;
-const freshKey = info => `${info.project.name}-${info.workerIndex}-${Date.now()}-${keys++}`;
-async function open(page, address, query) {
-  await page.goto(`${address}/open/island?${query}`);
-  await isState(page, 'connected');
-  await expect(note(page)).toBeVisible();
+const connected = page => page.waitForSelector('html[data-ui-remote=connected]');
+const editor = page => page.locator('#note > div');
+const keys = page => page.evaluate(() => remoteFixtures.keys());
+const held = page => page.evaluate(() => remoteFixtures.note());
+const told = (page, from = 0) => page.evaluate(from => remoteFixtures.told(from), from);
+async function open(page, delay = 0) {
+  await page.goto('/remote/island?wait');
+  await page.waitForFunction(() => window.remoteFixtures);
+  await page.evaluate(delay => { remoteFixtures.defineNote(); remoteFixtures.start(delay); }, delay);
+  await connected(page);
+  await expect(editor(page)).toHaveText('Hello');
 }
 /** What a paste does, without the clipboard. */
-const paste = (page, text) => note(page).evaluate((area, text) => {
-  area.focus();
-  area.setRangeText(text, area.selectionStart, area.selectionEnd, 'end');
-  area.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }));
+const paste = (page, text) => editor(page).evaluate((div, text) => {
+  div.focus();
+  div.textContent = text;
+  div.dispatchEvent(new InputEvent('input', { bubbles: true }));
 }, text);
 
-test('the server gives out what fills the island, and the page saves what is in it', async ({ page, net }, info) => {
-  await open(page, net.address, `key=${freshKey(info)}`);
-  await expect(note(page)).toHaveValue('Hello');
+test.beforeEach(async ({ page }) => {
+  page.failures = [];
+  page.on('pageerror', error => page.failures.push(String(error)));
+});
+test.afterEach(async ({ page }) => expect(page.failures).toEqual([]));
+
+test('an island gets what the page gives it, and tells its events', async ({ page }) => {
+  await open(page);
   await expect(page.locator('#note i')).toHaveText('calm');
-  expect(await page.locator('#note').evaluate(note => note.offsetWidth)).toBe(321);
-  await page.locator('#merry').click();
+  await page.click('#merry');
   await expect(page.locator('#note i')).toHaveText('merry');
-  await note(page).press('End');
-  await page.keyboard.type(' you');
+  await editor(page).press('End');
   await page.keyboard.press('F4');
-  await expect(page.locator('#log')).toHaveText('{"text":"HELLO YOU"}');
+  await expect.poll(() => keys(page)).toEqual(['in', 'shouted HELLO']);
+  await page.click('#toggle');
+  await expect(page.locator('#note')).toHaveCount(0);
+  await page.click('#toggle');
+  await expect(editor(page)).toHaveText('Hello');
+  await page.click('#ask');
+  await expect(editor(page)).toBeFocused();
+  await page.click('#fix');
+  await expect(editor(page)).toHaveAttribute('contenteditable', 'false');
+});
+
+test('a program that comes after the page finds what was said, and what was there before it stays', async ({ page }) => {
+  await page.goto('/remote/island?wait');
+  await page.waitForFunction(() => window.remoteFixtures);
+  await page.evaluate(() => remoteFixtures.start(0));
+  await connected(page);
+  await page.evaluate(() => remoteFixtures.defineNote());
+  await expect(editor(page)).toHaveText('Hello');
+  // One that is there before the page has nothing yet: the page's text is not lost for what is typed into that.
+  await page.goto('/remote/island?wait');
+  await page.waitForFunction(() => window.remoteFixtures);
+  await page.evaluate(() => { remoteFixtures.defineNote(); });
+  await paste(page, 'early');
+  await page.evaluate(() => { window.filled = document.querySelector('#note > div'); remoteFixtures.start(0); });
+  await connected(page);
+  await expect(editor(page)).toHaveText('Hello');
+  expect(await page.evaluate(() => [filled.isConnected, remoteFixtures.notes()])).toEqual([true, 1]);
+});
+
+test('its text goes to the page after a pause, or with what the user does next', async ({ page }) => {
+  await open(page);
+  await editor(page).press('End');
+  const [before, from] = await page.evaluate(() => [remoteFixtures.writes(), remoteFixtures.told(0).length]);
+  await page.keyboard.type(' you all', { delay: 20 });
+  expect(await held(page)).toBe('Hello');
+  await expect.poll(() => held(page)).toBe('Hello you all');
+  expect(await page.evaluate(() => remoteFixtures.writes()) - before).toBe(1);
+  expect((await told(page, from)).filter(text => text.includes('"input"'))).toHaveLength(1);
+  expect(await page.evaluate(() => remoteFixtures.isDirty())).toBe(true);
+  // Without leaving the island: no pause is over by then.
   await page.keyboard.type('!');
-  await page.locator('#save').click();
-  await expect(page.locator('#log')).toHaveText('saved 10 Hello you!');
-  // Another one of its kind, and the program only once.
-  await page.locator('#toggle').click();
-  await expect(note(page)).toHaveCount(0);
-  await page.locator('#toggle').click();
-  await expect(note(page)).toHaveValue('Hello you!');
-  expect(await page.evaluate(() => window.notesLoaded)).toBe(1);
+  await page.keyboard.press('F4');
+  expect(await held(page)).toBe('Hello you all!');
+  await page.keyboard.type('!');
+  await page.click('#save');
+  await expect.poll(() => page.evaluate(() => remoteFixtures.sent())).toEqual(['Hello you all!!']);
+  expect(await keys(page)).toEqual(['in', 'shouted HELLO YOU ALL!', 'out']);
 });
 
-test('a very long text goes in parts over a slow line, and nobody loses patience', async ({ page, net }, info) => {
-  test.slow();
-  await open(page, net.address, `key=${freshKey(info)}`);
-  net.latency = 200;
-  const text = 'Zwölf Zeichen 🦊 \n'.repeat(60000);
-  await paste(page, text);
-  await expect(page.locator('#length')).toHaveText(`${text.length + 5}`, { timeout: 15000 });
-  // And what follows is short.
-  await page.keyboard.type('end');
-  await page.locator('#save').click();
-  await expect(page.locator('#log')).toContainText(`saved ${text.length + 8}`);
-  await isState(page, 'connected');
+test('what happens in an island is its program\'s first, and the page hears the rest', async ({ page }) => {
+  await open(page);
+  const typed = page.locator('#note > input');
+  await typed.fill('mine');
+  await typed.press('Escape');
+  await expect.poll(() => keys(page)).toEqual(['in', 'closed']);
+  // It has kept that key for itself.
+  await paste(page, 'Hello...');
+  await page.keyboard.press('Escape');
+  await page.focus('#beside');
+  await page.keyboard.press('a');
+  await expect.poll(() => keys(page)).toEqual(['in', 'closed', 'out', 'around a']);
+  expect((await told(page)).filter(text => text.includes('mine'))).toEqual([]);
+  expect(await held(page)).toBe('Hello...');
 });
 
-test('what is longer than the application takes ends the page, and stays to be copied', async ({ page, net }, info) => {
-  await open(page, net.address, `key=${freshKey(info)}`);
-  await paste(page, 'x'.repeat(4.5 * 1024 * 1024));
-  await isState(page, 'over', { timeout: 15000 });
-  await expect(host(page)).toHaveAttribute('data-remote-reason', 'large');
-  await expect(notice(page)).toContainText('too long');
-  expect(await note(page).evaluate(area => area.value.length)).toBeGreaterThan(4 * 1024 * 1024);
-});
-
-for (const size of ['short', 'long']) test(`a ${size} text in an island survives a restart`, async ({ page, net }, info) => {
-  test.slow();
-  const port = 4500 + info.workerIndex % 100;
-  net.port = port;
-  let java = await startServer(port);
-  try {
-    await open(page, net.address, 'key=restart');
-    // What cannot be packed is more than a browser is to keep: only the page itself still has it.
-    const long = size === 'long' ? await page.evaluate(() => {
-      let text = '';
-      for (let i = 0; i < 700000; i++) text += String.fromCharCode(33 + Math.floor(Math.random() * 90));
-      return text;
-    }) : 'Something new';
-    await paste(page, long);
-    await expect(page.locator('#length')).toHaveText(`${long.length + 5}`, { timeout: 15000 });
-    await page.waitForTimeout(700);
-    await java.stop();
-    await isState(page, 'lost');
-    await page.keyboard.type('late');
-    java = await startServer(port);
-    await isState(page, 'connected', { timeout: 15000 });
-    await expect(page.locator('#length')).toHaveText(`${long.length + 9}`, { timeout: 15000 });
-    expect(await note(page).evaluate(area => area.value.length)).toBe(long.length + 9);
-    await expect(notice(page)).toBeHidden();
-    await expect(note(page)).toBeFocused();
-    // Where the user was writing.
-    await page.keyboard.type('r');
-    expect(await note(page).evaluate(area => area.value.indexOf('later'))).toBe(long.length + 5);
-    await page.keyboard.press('Backspace');
-    await expect(page.locator('#length')).toHaveText(`${long.length + 9}`);
-    await expect(page.locator('#note i')).toHaveText('calm');
-    if (size === 'long') {
-      await page.waitForTimeout(3000);
-      await page.reload();
-      await expect(notice(page)).toContainText('Not everything');
-      await expect(note(page)).toHaveValue('Hello');
+test('what comes too often is told once in its interval, the last for certain', async ({ page }) => {
+  await open(page);
+  await editor(page).evaluate(async div => {
+    for (let x = 1; x <= 40; x++) {
+      div.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x }));
+      await new Promise(resolve => setTimeout(resolve, 10));
     }
-  } finally { await java.stop(); }
+  });
+  await expect.poll(async () => (await keys(page)).at(-1)).toBe('at 40');
+  const all = await keys(page);
+  expect(all[0]).toBe('at 1');
+  expect(all.length).toBeLessThan(8);
 });
 
-test('in a page of the browser\'s own the island is filled as well', async ({ page }, info) => {
-  const key = freshKey(info);
-  // In a frame of its own, with an address of its own.
-  await page.goto(`http://127.0.0.1:4193/client?${encodeURIComponent(`/open/island?key=${key}`)}`);
-  await expect(note(page)).toHaveValue('Hello');
+test('a long text is told once, and then what is new in it', async ({ page }) => {
+  await open(page, 20);
+  const text = 'Zwölf Zeichen 🦊 '.repeat(6000);
+  await paste(page, text);
+  await expect.poll(() => held(page), { timeout: 10000 }).toBe(text);
+  const parts = (await told(page)).filter(part => /^[+=]/.test(part));
+  expect(parts.length).toBeGreaterThan(5);
+  const from = (await told(page)).length;
+  await paste(page, `${text.slice(0, 50000)}🐻${text.slice(50000)}`);
+  await expect.poll(() => held(page)).toBe(`${text.slice(0, 50000)}🐻${text.slice(50000)}`);
+  await paste(page, 'short');
+  await expect.poll(() => held(page)).toBe('short');
+  expect((await told(page, from)).every(message => message.length < 200)).toBe(true);
+});
+
+test('of a long text that the page has given the first change is told as every later one', async ({ page }) => {
+  const text = 'Zwölf Zeichen 🦊 '.repeat(6000);
+  await page.goto('/remote/island?wait');
+  await page.waitForFunction(() => window.remoteFixtures);
+  await page.evaluate(text => { remoteFixtures.defineNote(); remoteFixtures.draft(text); remoteFixtures.start(20); }, text);
+  await connected(page);
+  await expect(editor(page)).toHaveText(text);
+  const first = (await told(page)).length;
+  await paste(page, `${text.slice(0, 70000)}!${text.slice(70000)}`);
+  await expect.poll(() => held(page)).toBe(`${text.slice(0, 70000)}!${text.slice(70000)}`);
+  // One that comes into the page later is no other.
+  await page.click('#toggle');
+  await expect(page.locator('#note')).toHaveCount(0);
+  await page.click('#toggle');
+  await expect(editor(page)).toHaveText(text);
+  await paste(page, `${text}.`);
+  await expect.poll(() => held(page)).toBe(`${text}.`);
+  expect((await told(page, first)).every(message => message.length < 200)).toBe(true);
+});
+
+test('a page that is made again takes the island as it is, with its cursor', async ({ page }) => {
+  await open(page);
+  await editor(page).press('End');
+  await page.keyboard.type(' you');
+  await page.click('#merry');
+  await editor(page).press('End');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.type('late');
+  await page.evaluate(() => { window.filled = document.querySelector('#note > div'); remoteFixtures.restart(); remoteFixtures.cut(true); });
+  await page.waitForFunction(() => remoteFixtures.pagesMade() === 1);
+  await connected(page);
+  await expect.poll(() => held(page)).toBe('Hello yolateu');
+  await page.keyboard.type('r');
+  await expect(editor(page)).toHaveText('Hello yolateru');
+  await expect.poll(() => held(page)).toBe('Hello yolateru');
+  expect(await page.evaluate(() => [filled.isConnected, remoteFixtures.notes()])).toEqual([true, 1]);
   await expect(page.locator('#note i')).toHaveText('calm');
-  await expect.poll(() => page.locator('#note').evaluate(note => note.offsetWidth)).toBe(321);
-  // And as a route of an application that has a router and a head.
-  await page.goto(`http://127.0.0.1:4193/shell/island?key=${key}`);
-  await expect(note(page)).toHaveValue('Hello');
-  await expect.poll(() => page.locator('#note').evaluate(note => note.offsetWidth)).toBe(321);
-  await note(page).press('End');
-  await page.keyboard.type('!');
-  await page.locator('#save').click();
-  await expect(page.locator('#log')).toHaveText('saved 6 Hello!');
-  await page.locator('#shell-other').click();
-  await expect(note(page)).toHaveCount(0);
-  await page.goBack();
-  await expect(note(page)).toHaveValue('Hello!');
-  expect(await page.evaluate(() => window.notesLoaded)).toBe(1);
+});
+
+test('more than the page takes is told once, and stays to be copied', async ({ page }) => {
+  test.slow();
+  await open(page);
+  await paste(page, 'x'.repeat(4.5 * 1024 * 1024));
+  await page.waitForSelector('html[data-ui-remote=over]', { timeout: 20000 });
+  const made = await page.evaluate(() => remoteFixtures.told(0).length);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.waitForTimeout(600);
+  expect(await page.evaluate(() => [remoteFixtures.told(0).length, document.querySelector('#note > div').textContent.length])).toEqual([made, 4.5 * 1024 * 1024]);
+});
+
+test('where the server has no room for a long text now, it stays and is told again after a while', async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => { Math.random = () => 0; remoteFixtures.end(1013); });
+  await page.waitForSelector('html[data-ui-remote=lost]');
+  const before = await page.evaluate(() => remoteFixtures.told(0).length);
+  await paste(page, 'x'.repeat(3000));
+  await page.waitForTimeout(1500);
+  expect(await page.evaluate(() => remoteFixtures.told(0).length)).toBe(before);
+  await connected(page);
+  await expect.poll(() => held(page)).toBe('x'.repeat(3000));
 });

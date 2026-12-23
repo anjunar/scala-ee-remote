@@ -1,295 +1,239 @@
 # Scala EE Remote
 
-Pages of [Scala EE UI](https://github.com/anjunar/scala-ee-ui) that run on the server. A page is a component with its state
-and its handlers, as in the browser, only that it is mounted where the data is: a click calls a method that can ask the
-database, and the browser gets what changed on the screen. The application has no client, no REST interface for its own
-pages, and no Scala.js in its build.
-
-It is meant for the parts of an application that people work in: administration, forms, lists of customers. A page that
-many strangers read is better rendered or run in the browser, since every open page costs memory on the server.
+Pages of [Scala EE UI](https://github.com/anjunar/scala-ee-ui) that live on the server. The first answer is ordinary HTML,
+fast and readable without JavaScript. Then the browser connects over a WebSocket and takes over the markup that is there, and
+from then on it shows the page and tells what its user does. A handler runs on the server, next to the database. The
+application is one JVM project: it compiles nothing to JavaScript and has no REST interface for its own pages. The browser
+gets one ready-made program of 15 KB with gzip, the same for every application.
 
 Scala EE Remote is a member of the [Scala EE family](https://docs.anjunar.com/en/start/family), Jakarta EE's concepts in
 Scala 3. The family's entry on GitHub, with a link to every library: [anjunar/scala-ee](https://github.com/anjunar/scala-ee)
 
-**0.9 is a preview**: a later version may still change what an application calls. What works and what does not is in
-[What there is](#what-there-is).
+**0.10 is another design than 0.9, and not published yet.** Its code is the earlier `scala-ee-ui-remote` of Scala EE UI at the commit
+[`84badb7`](https://github.com/anjunar/scala-ee-ui/tree/84badb779de367e9b5b4308d99ec068d2c26de33), and has learned what Scala EE UI
+says of events, sizes and history since. `scala-ee-remote` 0.9.0 and `scala-ee-ui-remote` 1.2.0 on Maven Central are the design before
+it: an application of theirs does not run with this one unchanged, and what this one does not have is listed
+[below](#what-it-does-not-have).
 
-## Adding it to a build
+It builds with Scala EE UI as it will be in 1.3, at the commit that `build.sbt` names and sbt fetches from GitHub. An application must
+not have `scala-ee-ui-remote` beside it: both have the same package and the same names of classes.
+
+## A page
+
+Two things make it one. The pages that are open, and the endpoint where a browser is connected to its page:
 
 ```scala
-libraryDependencies += "com.anjunar" %% "scala-ee-remote" % "0.9.0"
+val ui = new RemoteUi(visit => new Document(visit.url)(using visit.environment.executionContext))
+
+@ServerEndpoint("/ui")
+class UiEndpoint extends RemoteEndpoint(ui)
 ```
 
-It brings Scala EE UI, Scala EE Servlet and Scala EE WebSocket. The browser's part is in its JAR, 33 KiB with gzip. It needs
-sbt 2.1 and Scala 3.9.0 or later; the family is built and checked on JDK 25.
-
-## A first example
+The first answer of each page is the same `Document`, rendered with `UiServer.renderToStringAsync` of Scala EE UI, and its status
+is the application's to set. The document names the program that shows the page, which the server sends at that address:
 
 ```scala
-final class Counter extends ElementComponent:
-  val tagName = "main"
+head.bind(RemoteClient.script(src = s"/${RemoteClient.fileName}", socket = "/ui"))
 
-  private val count = Property(0)                  // stays on the server
-
-  override def compose(): Unit =
-    render(this) {
-      paragraph { text(count.map(_.toString)) {} }
-      button("One more") {
-        on("click") { _ => count.set(count.get + 1) }
-      }
-    }
-
-val info = Servlets.deployment
-Remote.install(info, RemoteSettings().setTitle("Counter").setAnonymous(true))(_ => new Counter)
-
-val container = Servlets.newContainer().addDeployment(info)
-container.deploy()
-HttpServer.builder.addHttpListener(8080, "127.0.0.1").setHandler(container.start()).build().start()
+// for a request of s"/${RemoteClient.fileName}"
+response.contentType = "text/javascript; charset=utf-8"
+response.setHeader("Cache-Control", "public, max-age=31536000, immutable")
+response.writer.write(RemoteClient.source)
 ```
 
-[`template/`](template) is this as an application of its own: `sbt run`, and open http://localhost:8080/.
+What to know:
 
-## What a page can rely on
+* **Work that waits goes into `later`.** A handler collects what it changes and must not wait meanwhile; Scala EE ORM
+  refuses to load there. `RemoteUi.later { database.session(...) }` runs right after it and may.
+* **A default is prevented where the handler is declared**, `on("dragover", EventRule.prevent)` and
+  `on("keydown", Keys("ArrowDown").prevent)`: when a handler on the server runs, the browser has long acted.
+* **A `Property` belongs to one page.** What several pages show together each reads for itself, best from a live query
+  (`database.live`), which brings the news to each.
+* **Handlers are the server's interface.** Check in them what the user may do. `visit.caller` says who is asking.
+* **Give controls a `name` that is unique in the page.** After a restart of the server a page is made again, and what was
+  typed is put back by name. What else has to survive, and a reload too, is [below](#what-the-user-has-not-saved).
+* **Long lists belong into `tableView`, `virtualList` or `dataGrid`.** The server makes the rows that are seen and a screen
+  of them on either side, whether there are fifty or a hundred thousand. With a `RemoteListProperty` it also reads no more
+  than these. Its loader is a `Future`: let it read the database on a pool of your own, as a route's loader does, and give
+  the list the page's `ExecutionContext`:
 
-- **It is alone.** Its handlers run one after the other, on a thread of its own that may wait. A handler that takes long holds
-  up no other page.
-- **An interruption loses nothing.** The browser connects again by itself. What the user typed meanwhile is there, on both
-  ends, and the cursor is where it was. An order goes out once.
-- **It may ask the database.** What waits or loads goes into `Remote.later { … }`, which runs right after the handler: a handler
-  is a batch of changes, and the browser shows them before the work begins.
-- **It ends.** With the window, with the login, when its browser does not come back within a minute, and when nobody uses it for
-  long. Then it is [built again](#a-page-that-comes-back) as soon as the user is back.
-- **It belongs to one browser.** Nobody else reaches it. By default it opens only for somebody who is signed in, with what
-  authenticates the deployment's requests.
+  ```scala
+  val tasks = new RemoteListProperty[Task, Rows](
+    RemoteLoader(rows => Future(database.readOnlySession(read(rows)))(using reading)),
+    Rows(from = 0, count = 50),
+    executionContext = page,
+    sortUpdater = Some((rows, sorting) => rows.copy(sorting = sorting)),
+    rangeQueryUpdater = Some((rows, from, count) => rows.copy(from = from, count = count))
+  )
+  ```
 
-What a page has to do itself: check, at each action, that the user may do it, since a page stays open for long. And say
-beforehand what the browser is to do with an event, `on("submit", EventRule.prevent) { … }`: when a handler on the server
-hears of it, it is too late for `preventDefault()`.
+  Give the list a height, of its own or of what is around it; without one it grows with its rows. `crawlable = true` keeps
+  position and order over a reload and a restart of the server.
+* The browser's own objects are not there: no `dom.window`. What does not work for that reason is listed in
+  [the architecture](docs/ARCHITECTURE.md), 16.4. Tables and windows are not on that list: the browser drags their columns and
+  edges by itself, and the page hears where they are. The sample has a page for it, *Table*.
 
-## Addresses, services and files
+## Sessions, signing out and CDI
 
-A page's own router works as in the browser: links, Back and Forward, the title, how far the list was scrolled.
+`@ServerEndpoint(value = "/ui", configurator = classOf[RemoteHandshake])` ties a page to the browser's HTTP session and to the
+user who is signed in. A handler signs out with `HttpSession.invalidate()`: every page of the session ends, and its browser
+loads the document again. It is the same when the session runs out, when somebody else signs in within it, and for the pages
+that `ui.end(...)` names. While the user does something, the session stays alive.
 
-```scala
-Router.navigate("/customers/42")
-Router.back("/customers")            // after saving: to the list as it was searched and scrolled
-```
-
-With `scala-ee-remote-cdi` a page injects the application's services. They run where the page runs, so each has to ask
-itself whether the user may do what it does:
-
-```scala
-libraryDependencies += "com.anjunar" %% "scala-ee-remote-cdi" % "0.9.0"
-
-Remote.install(info, RemoteSettings().setScopes(RemoteCdi(container)))(page => new Customers)
-
-on("submit", EventRule.prevent) { _ => Remote.later { inject[CustomerService].save(customer) } }
-```
-
-Request-scoped beans live as long as the page, which can be hours. A service begins its transaction in the call.
-
-Files go over HTTP beside the page:
-
-```scala
-RemoteFiles.current.download("customers.csv", "text/csv", bytes)
-
-fileUpload(file => customers.read(file.inputStream)) { accept(".csv", "text/csv"); maxSize(2 * 1024 * 1024) }
-```
-
-A user who works in a page stays signed in, and one who does nothing is signed out as elsewhere. Signing out ends all pages.
-
-## A document in a form
-
-`scala-ee-remote-ember` has the editor [Ember](https://github.com/anjunar/scala-ee-ui-ember) as a field. The editor runs in the browser, and the page has
-the document:
+`scala-ee-remote-cdi` adds the contexts of CDI. A component injects as in any page, `inject[T]`; request-scoped beans live as long as
+the page, session-scoped ones are those of the browser's session:
 
 ```scala
-libraryDependencies += "com.anjunar" %% "scala-ee-remote-ember" % "0.9.0"
-
-RemoteSettings().addIslands(EmberInput.code)
-
-form("offer", offer) {
-  emberInput(_.text) {
-    label("The offer's text")
-    pictures("/service/pictures")      // takes a POST with a picture and answers with its address
-  }
+@ApplicationScoped class OpenPages(container: Instance[Any]) extends Pages {
+  private val cdi = new RemoteCdi(container)
+  val ui          = new RemoteUi(visit => new Office(visit.url), RemoteSettings.default.withScope(cdi))
 }
+
+@ServerEndpoint(value = "/ui", configurator = classOf[RemoteCdiHandshake])
+class UiEndpoint(pages: Pages) extends RemoteEndpoint(pages.ui)
 ```
 
-`offer.text` is a `Property[String]` with Ember's JSON. It comes from the browser, so read it with
-`scala-ee-ui-ember-document-formats` before it is stored; that also makes HTML of it.
+`cdi.first(request)` surrounds the first answer in the same way. A whole application with all of it is in
+[sample](sample/src/main/scala/com/anjunar/scalaee/ui/remote/sample): `sbt sample/run`, then http://127.0.0.1:8080, with any name
+to sign in.
 
-What else has to run in the browser, a map or a chart, is an `island` of Scala EE UI, whose program the application gives out with an `IslandCode`
-([architecture](docs/ARCHITECTURE.md), 7.6).
+## Pages for everybody
 
-## A page that comes back
-
-A page is built again when the server was started again, also with a new release, when the user loads it again, and when its
-tab was hidden for more than five minutes. What the user had entered in a form and not saved is there again, with the cursor where
-it was. A form over a model does that by itself:
+The server has a page only while somebody uses it. A document that is only read costs it no more than the HTML, if it says that
+its page can wait for its user:
 
 ```scala
-form(customer) {
-  input(_.name) {}
-  arrayForm(_.contacts) { input(_.phone) {} }
-  on("submit", EventRule.prevent) { _ => Remote.later { service.save(customer); Form.saved() } }   // for a form that stays open
+head.bind(RemoteClient.script(s"/${RemoteClient.fileName}", "/ui", ui.waking(isSignedIn = user.isDefined)))
+```
+
+A signed-in user's page is made at once, everybody else's with the first movement of the pointer, touch or key, and with many pages
+open only when somebody wants something of it. The first click counts: the page gets it as soon as it is there. `Waking` has the
+three rules to choose from by hand. Links, and forms with an `action`, work without a page.
+
+A page that nobody uses is *parked*: the browser goes on showing it, the server has it no more, and with the next movement it is made
+again, with what the user had entered. That is after 30 minutes without anything done, or 5 without being seen, for who is signed in, and
+after 5 and 1 for everybody else.
+
+```scala
+RemoteSettings.default.withParking {                                    // for how long, by the caller
+  case RemoteCaller(_, Some(_)) => RemoteParking(idleFor = 2.hours, hiddenFor = 30.minutes)
+  case caller                   => RemoteParking.byCaller(caller)
 }
+
+RemoteUi.keepOpen()                                                     // in a component: not while it is there
 ```
 
-Everything else that should come back gets a name:
+What a parked page does not remember is what a restart loses: give controls a unique `name`, and see
+[what the user has not saved](#what-the-user-has-not-saved). For the style sheet the document's root has `data-ui-remote`: `connecting`,
+`connected`, `lost`, `parked`, and `busy` if the server had no room for a page that somebody wanted to use. The sample has a page for
+everybody at http://127.0.0.1:8080/welcome.
+
+## Files
+
+A file goes by HTTP beside the page's connection. The servlet for it stands below the path that the settings name:
 
 ```scala
-val tab    = remembered("customer.tab", Tab.Contacts)     // a Property like any other
-val search = remembered("customers.search", "")
+val ui    = new RemoteUi(page, RemoteSettings.default.withFiles("/files"))
+val files = new RemoteFiles(ui)
+info.addServlet(Servlets.servlet("files", files).addMapping(files.mapping))
 ```
 
-If somebody else has saved the record in the meantime, the form shows theirs and offers what was entered: nothing is
-overwritten. After saving, nothing comes back. Passwords, codes and card data never leave the page; a field of another kind
-that should not either says `Control.secret()`. The form's notice is `div.ui-form-notice`, for the application to style, and
-`FormNotice.translations` has its texts in German.
-
-**The application needs a secret for it.** The browser keeps the entries, encrypted, and nobody but this server reads them:
+A handler gives one to the browser, and a field takes them from the user:
 
 ```scala
-RemoteSettings().setSecretFile(Path.of("data", "remote.key"))    // the first start makes the file; keep it out of the repository
+onClick(_ => RemoteFiles.download("customers.csv", "text/csv; charset=utf-8")(out => customers.writeCsv(out)))
+
+val upload = fileUpload(file => customers.read(file.inputStream)) { accept(".csv", "text/csv"); maxSize(2 * 1024 * 1024) }
+text(upload.progress.map(_.fold("")(file => s"${file.name}: ${file.received * 100 / file.size} %"))) {}
 ```
 
-Two servers behind one address need the same secret, and a proxy that keeps a browser with one of them, as its session does anyway. Without a secret
-everything works but the restart.
+`upload.problem` says why a file has not come. A file may have 10 MB if `maxSize` says nothing else, and no more than the deployment's
+`maxEntitySize` lets through.
 
-**Entities of Scala EE ORM need a mapper** that takes references as they are:
+## What runs in the browser
+
+An editor, a map, a chart is an island: an element that a program in the browser fills. The page gives it properties and hears its
+events, and one with a `value` is a field of a form:
 
 ```scala
-object References extends EntityResolver:
-  private val root = Reflection.of[Root]
-  def resolve(requests: Seq[ReferenceRequest]): Seq[Resolution] = requests.map { request =>
-    if request.held.nonEmpty then Resolution.Existing(request.held.get)
-    else if request.actual.isSubclassOf(root) then Resolution.Existing(Ref[Root](request.id.asInstanceOf[UUID]))
-    else Resolution.New                                          // a row that the user has added
-  }
-
-RemoteSettings().setFormMapper(
-  OrmJson.configureClient(JsonMapper.builder.access(AccessControl.permitAll).javaTime()).resolver(References).build()
-)
+island("sales-chart", HeadEntry.module("/charts.js")) {
+  give("points", points.map(_.asJson))
+  on("picked")(event => month.set(event.detail))
+}
+islandInput("office-stars", HeadEntry.module("/office-stars.js"))(_.stars) {}
 ```
 
-A reference that the user had changed comes back with its id and is not loaded: a page that shows more of it than the id asks for it.
+Any custom element will do. One in Scala.js is filled with `IslandElement.define` of Scala EE UI; the sample's
+[stars](sample/src/main/resources/office-stars.js) are some lines of JavaScript. The application serves the program, as it does Remote's.
 
-A page that has to go on without its user, a display on a wall for one, says so: `Remote.keepOpen()` in a component keeps the
-page running for as long as the component is there.
+A field may hold long texts: of one that the server knows it gets only what is new. `RemoteSettings.withLongestText` is the limit, 4 million
+characters for all long texts of a page. The page of a browser that tells more ends, and `data-ui-remote` at the document's root is `over`.
+`withMostText` is the limit for all pages together, 64 million characters: who finds no room keeps the text in the browser, which tells it
+again later. A page's first 65,536 characters are not counted, so that forms work whatever others do.
+
+## What the user has not saved
+
+A page that is made again, after a reload or a restart of the server, begins with what the user had entered in its forms and with
+every value that it asks for with `remembered`:
+
+```scala
+val states = new RemoteForms(EncryptedStates.in(Path.of("data", "remote.key")))     // the first start makes the file
+val ui     = new RemoteUi(page, RemoteSettings.default.withStates(states))
+
+val tab = remembered("customer.tab", Tab.Contacts)                                  // a Property like any other
+```
+
+The browser keeps it, encrypted, and only for the same user. Passwords, codes and card data are never in it. If somebody else has
+saved the record meanwhile, the form shows theirs and offers what was entered. `Form.saved()` tells a form that stays open that it
+is saved. `EncryptedStates` alone is enough for `remembered`; `RemoteForms`, in `scala-ee-remote-forms`, adds the forms over models and
+takes the application's `JsonMapper`, which entities that refer to others need: one that takes a reference as it is.
+
+Two servers behind one address need the same secret, and it belongs into no repository. Call `ui.close()` before the server stops, as the
+sample does: then a restart loses nothing.
 
 ## Testing a page
 
-`scala-ee-remote-testkit` uses a page as its user does, without a browser and in milliseconds:
+`scala-ee-remote-testkit` uses a page as its user does, without a browser and without waiting times:
 
 ```scala
-libraryDependencies += "com.anjunar" %% "scala-ee-remote-testkit" % "0.9.0" % Test
-
-val page = RemoteTestKit.open(new Counter)
-page.button("One more").click()
-assert(page.text.contains("1"))
-page.resume()                                       // the server was started again
-```
-
-`RemoteTestKit.deploy(info)` starts a whole deployment, with its sign-in and its services:
-
-```scala
-val browser = site.browser()
-browser.post("/login", "user=ada&password=…")
-val page = browser.open("/customers/42")
-page.field("Name").enter("Ada Lovelace")
+val browser = new TestBrowser(server.address)        // the application on a free port, with its sign-in
+browser.post("/sign-in", "user" -> "ada")
+val page = browser.open("/new")
+page.field("Name").enter("Joan")
 page.button("Save").click()
-page.await(page.address == "/customers")
+page.await(page.title == "Customers")
 ```
 
-It has no layout and no style sheets. How a page looks, and what an editor in it does, is for a few tests in browsers.
+A second window is `browser.open` again, another user another `TestBrowser`. `page.lose()` and `comeBack()` break the connection,
+`remake()` is a restart of the server, `reload()` a reload, `leaveAlone()` a user who goes away until `wake()`. `field.attach(TestFile("new.csv", "text/csv", "..."))` chooses a file, and `page.takeFiles()`
+has those that the page gave. An island is a field, and `element.fire("picked", "May")` one of its events. `TestPage(ui, "/new")` does without a server. The sample's
+[tests](sample/src/test/scala/com/anjunar/scalaee/ui/remote/sample/OfficeSpec.scala) show it all.
 
-## What compiles and does not run
+The design, with the reasons for it and what it costs, is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-Scala EE UI knows the browser, so `dom.window.alert` compiles for the server too. And a `var` in an `object`, harmless in a browser, belongs to all users
-at once on a server. The plug-in finds both, before `test`, `package` and `run`:
+## What it does not have
 
-```scala
-addSbtPlugin("com.anjunar" % "sbt-scala-ee-remote" % "0.9.0")          // project/plugins.sbt
+0.9.0 has these, and this one does not:
 
-lazy val server = project.enablePlugins(ScalaEeRemotePlugin)
-
-remoteCheckAllowed += RemoteAllowed("shop.Rates", "cache", because = "the same for everybody, and safe for threads")
-```
-
-With `sbt-scala-ee-dev`, `sbt dev` shows a change in the browser some seconds after it was saved, with the form as it was filled in. The template has both.
-
-## Security
-
-- **The document has a strict content security policy** by itself: scripts, styles and connections from this server only, no frame of another site's.
-  `setContentSecurityPolicy` changes it, for a font from elsewhere for one. Ember needs styles in the document, so an application that gives it out allows
-  those.
-- **Each action checks the user's rights.** A page stays open for long, and keeps what it was opened with.
-- **A logout ends the pages** when it ends the session, and so does another user who signs in within it. One that keeps the session calls
-  `RemotePages.end(session)`.
-- **`setAnonymous(true)` is for pages that anybody may open**: each costs memory, and `setMaxPages` is what holds them.
-
-## Settings
-
-```scala
-RemoteSettings()
-  .setName("office").setPath("/office")            // several applications in one deployment
-  .setUser(request => signedIn(request))           // else the request's remoteUser
-  .addStyles("/files/office.css")
-  .setGrace(2.minutes)                             // how long a page waits for its browser
-  .setHiddenFor(10.minutes).setIdleFor(1.hour)     // how long a page runs that nobody uses
-  .setMaxPagesPerSession(10)
-  .setMaxMessageSize(8 * 1024 * 1024)              // the longest text that somebody enters
-  .setLatency(300.millis)                          // for development: as on a slow connection
-```
-
-An application with WebSocket endpoints of its own gives them to `setWebSockets` and installs them after Remote.
-
-## A remote page in a page of the browser's
-
-An application with a client of its own shows a remote page as a component. The module is for Scala.js:
-
-```scala
-libraryDependencies += "com.anjunar" %% "scala-ee-remote-player" % "0.9.0"
-
-remoteView("/_remote/office/start", "/office/customers")
-```
-
-Without the second argument the page follows the application's router, so that a part of its addresses is the server's:
-
-```scala
-Route.lasting("/office/*")(_ => Future.successful(Route.component(remoteView("/_remote/office/start"))))
-```
-
-An application that is only shown this way needs no documents of its own: `setDocuments(false)`.
-
-## What there is
-
-| | |
-|---|---|
-| Pages, events, fields, going on after an interruption, limits, the player | works in Chromium, Firefox and WebKit |
-| Tables, forms and nearly all controls of Scala EE UI | work: tables scroll and load, over 100,000 rows of a database and more ([measured](docs/evidence/E-R9-many-rows.md)), columns are dragged, cells are edited, with the keyboard too. `imageCropper` does not |
-| Addresses and navigation, also within an application of the browser's; services from CDI; files there and back | works in the same browsers |
-| Windows and notifications of Scala EE UI | work, windows are moved and made larger |
-| A page that is built again after a restart, a release, a reload or a longer absence | works in the same browsers |
-| How large an element is, whether it is seen, the focus and scrolling, asked and told by the page | works in the same browsers |
-| Parts that run in the browser, and Ember's document editor as one of them | work in the same browsers |
-| Tests without a browser, `remoteCheck`, `sbt dev` | work |
-| A server as a GraalVM native image | works, the editor too, tried on Windows: it listens after 0.1 s and takes half of the memory; its pauses are longer |
-| Phones | work as Playwright has them, a Pixel in Chromium and an iPhone in WebKit; nobody has tried one in the hand |
-
-The design, with the reasons for it, is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+* `scala-ee-remote-ember`, a document editor as a field of a form. Scala EE UI Ember will have its editor for web pages as an island in 3.8,
+  and that one runs in a page of this Remote.
+* `remoteView`, a page on the server within a page of the browser's own.
+* The plug-in for sbt with `remoteCheck`, which finds calls into the browser in the code of a page.
+* A limit for the nodes of one page, for the messages of a browser in a second and for the pages of one session, and the warning when
+  a handler takes long.
+* `template/`, an application to begin with. [`sample`](sample) is one with a sign-in, but part of this build.
+* What a GraalVM native image needs to know. Nobody has tried one, nor `sbt dev`, nor a phone.
 
 ## Building from source
 
-JDK 25 and sbt 2.1. The browser checks need Node.js and Playwright.
+JDK 25 and sbt 2.1. The browser tests need Node.js and Playwright.
 
 ```
-sbt remoteTests/testFull                                           the server's end
-sbt "playerCheck; reflectionCheck"                                 the player's size, reflection at run time
-sbt "remoteTests/testServerClasspath; playerTests/fastLinkJS"      then in npm/browser-tests: npx playwright test
-sbt publishAllLocal                                                then in npm/browser-tests: node template.mjs, node dev.mjs
-sbt remoteTests/testServerClasspath                                then load/run.ps1 work 1000 30, or in npm/browser-tests: node native.mjs
+sbt "remote/testFull; remoteJS/testFull"      the page's end, on the JVM and on Node.js
+sbt "remoteForms/testFull"                    what comes back in a form
+sbt "remoteTestkit/testFull; sample/testFull" the test kit, and with it an application on a server
+sbt "browserTests/fastLinkJS; sample/sampleClasspath"
+                                              then in npm/browser-tests: npm install, npx playwright test
 ```
 
 ## Licence

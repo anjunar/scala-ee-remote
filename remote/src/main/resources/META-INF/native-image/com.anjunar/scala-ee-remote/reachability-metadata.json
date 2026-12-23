@@ -1,6 +1,0 @@
-{
-  "resources": [
-    { "glob": "com/anjunar/scalaee/remote/player.js" },
-    { "glob": "com/anjunar/scalaee/remote/player.css" }
-  ]
-}

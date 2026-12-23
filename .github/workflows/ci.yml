@@ -1,5 +1,6 @@
-# Continuous integration of the checks the README lists under "Building from source": the server's end, the plug-in and the
-# scans, and the Playwright suite in Chromium, Firefox and WebKit. The other members of the family come from Maven Central.
+# Continuous integration of the checks the README lists under "Building from source": the page's end on the JVM and on
+# Node.js, and the Playwright suite in Chromium, Firefox and WebKit. sbt fetches Scala EE UI from its repository, at the
+# commit that build.sbt names; the other members of the family come from Maven Central.
 name: CI
 
 on:
@@ -46,16 +47,8 @@ jobs:
       - name: sbt's downloads
         uses: ./.github/actions/sbt-downloads
 
-      - name: The server's end, over real sockets
-        run: sbt --server -batch remoteTests/testFull
-
-      - name: The plug-in's tests, and remoteCheck over the pages of the tests
-        if: ${{ !cancelled() }}
-        run: sbt --server -batch "sbtScalaEeRemote/testFull; remoteTests/remoteCheck"
-
-      - name: Reflection at run time, and the player's size
-        if: ${{ !cancelled() }}
-        run: sbt --server -batch "reflectionCheck; playerCheck"
+      - name: The page's end, on the JVM and on Node.js, the test kit and the sample
+        run: sbt --server -batch "remote/testFull; remoteJS/testFull; remoteForms/testFull; remoteTestkit/testFull; sample/testFull"
 
   browsers:
     name: Chromium, Firefox, WebKit
@@ -85,10 +78,12 @@ jobs:
       - name: sbt's downloads
         uses: ./.github/actions/sbt-downloads
 
-      - name: The test server and the page around one
-        run: sbt --server -batch "remoteTests/testServerClasspath; playerTests/fastLinkJS"
+      - name: The pages of the suite, and the sample that it starts
+        run: sbt --server -batch "browserTests/fastLinkJS; sample/sampleClasspath"
 
       - name: Playwright with its browsers
+        # Two minutes at most; a download that stands still would hold the run for hours.
+        timeout-minutes: 10
         working-directory: npm/browser-tests
         run: |
           npm install --no-audit --no-fund
