@@ -64,7 +64,7 @@ lazy val mapperV         = "1.1.0"
 lazy val scalatestV      = "3.2.19"
 
 /** Scala EE UI with its islands and with the two openings, 1.3.0-SNAPSHOT. */
-lazy val uiCommit = "3935862f24df850e9941b49a5b62ae7d3262a0b8"
+lazy val uiCommit = "8025340e8ec2a3f40b78ecdc993df4db0742dc29"
 def ui(module: String): ProjectRef = ProjectRef(uri(s"https://github.com/anjunar/scala-ee-ui.git#$uiCommit"), module)
 
 // Reflection's api and runtime have to be of one release on every class path (its check F1).
