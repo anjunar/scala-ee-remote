@@ -39,7 +39,7 @@
 * A field that the user had changed took nothing from a page that was made again until that had been told as many events.
 * `sample`, an application with a sign-in on a server of its own: `sbt sample/run`.
 * It replaces everything that 0.9.0 has, whose interface is another one. Not there yet: `scala-ee-remote-ember`,
-  `remoteView` and the plug-in with `remoteCheck`.
+  `remoteView`, the plug-in with `remoteCheck`, the template, some limits and native images; the README has the list.
 * It is not published. It builds with Scala EE UI as it will be in 1.3, at the commit that `build.sbt` names, not with 1.2.0, and
   must not be on one class path with `scala-ee-ui-remote`.
 

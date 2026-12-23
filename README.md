@@ -213,7 +213,16 @@ The design, with the reasons for it and what it costs, is in [docs/ARCHITECTURE.
 
 ## What it does not have
 
-0.9.0 has `scala-ee-remote-ember`, `remoteView` and a plug-in for sbt with `remoteCheck`, and this one does not.
+0.9.0 has these, and this one does not:
+
+* `scala-ee-remote-ember`, a document editor as a field of a form. Scala EE UI Ember will have its editor for web pages as an island in 3.8,
+  and that one runs in a page of this Remote.
+* `remoteView`, a page on the server within a page of the browser's own.
+* The plug-in for sbt with `remoteCheck`, which finds calls into the browser in the code of a page.
+* A limit for the nodes of one page, for the messages of a browser in a second and for the pages of one session, and the warning when
+  a handler takes long.
+* `template/`, an application to begin with. [`sample`](sample) is one with a sign-in, but part of this build.
+* What a GraalVM native image needs to know. Nobody has tried one, nor `sbt dev`, nor a phone.
 
 ## Building from source
 
