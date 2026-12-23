@@ -47,6 +47,9 @@ private[remote] object RemoteHandshake {
 
   /** While the handshake is on its way through the deployment's filters, on this thread. */
   val caller: ThreadLocal[Caller | Null] = new ThreadLocal[Caller | Null]
+
+  /** Takes the caller in place of the WebSocket: the test kit's, around a request of its own on this thread. */
+  val taker: ThreadLocal[(Caller => Unit) | Null] = new ThreadLocal[(Caller => Unit) | Null]
 }
 
 /** A connection, before and after it has a page. `received` and `closed` come one at a time. */

@@ -5,6 +5,8 @@
 //                 that an application needs no Scala.js.
 //   remote-cdi    scala-ee-remote-cdi: CDI's beans in a page, in the page's own request and the browser's session (7.4). JVM.
 //   remote-ember  scala-ee-remote-ember: the editor Ember as a field of a page (7.7). JVM. Its JAR has the linked editor.
+//   remote-testkit  scala-ee-remote-testkit: uses a page in a test, without a browser and without a network (8). JVM.
+//   sbt-scala-ee-remote  the sbt plugin with remoteCheck (8.2). The metabuild compiles the same sources.
 //   player        scala-ee-remote-player: the browser's end (6) and the component that shows a remote page within a page of
 //                 the browser's. Scala.js.
 //   player-app    the program that `remote`'s JAR has. Not published.
@@ -200,13 +202,40 @@ lazy val remoteEmber = project
     }.taskValue
   )
 
+/** The pages in a test (8). */
+lazy val remoteTestkit = project
+  .in(file("remote-testkit"))
+  .dependsOn(remote)
+  .settings(
+    name := "scala-ee-remote-testkit",
+    libraryDependencies ++= Seq(
+      "com.anjunar" %% "scala-ee-ui-remote-testkit" % uiV,
+      "com.anjunar" %% "scala-ee-servlet-testkit"   % servletV
+    )
+  )
+
+/** `remoteCheck` for the build of an application (8.2). */
+lazy val sbtScalaEeRemote = project
+  .in(file("sbt-scala-ee-remote"))
+  .enablePlugins(SbtPlugin)
+  .settings(
+    name := "sbt-scala-ee-remote",
+    // sbt's own code has no explicit nulls.
+    scalacOptions -= "-Yexplicit-nulls",
+    // The code that the test looks at, as an application with pages for both would have it.
+    libraryDependencies ++= Seq(
+      "com.anjunar"   % "scala-ee-ui-browser_3"   % uiV    % Test,
+      "org.scalameta" %% "munit"                   % munitV % Test
+    )
+  )
+
 lazy val testServerClasspath = taskKey[File]("Writes the test server's class path to target/test-server.classpath, for npm/browser-tests.")
 
 /** The unit tests and the server of the browser checks. */
 lazy val remoteTests = project
   .in(file("remote-tests"))
-  .dependsOn(remoteCdi, remoteEmber)
-  .enablePlugins(ScalaEeCdiPlugin)
+  .dependsOn(remoteCdi, remoteEmber, remoteTestkit % Test)
+  .enablePlugins(ScalaEeCdiPlugin, ScalaEeRemotePlugin)
   .settings(
     name            := "scala-ee-remote-tests",
     notPublished,
@@ -234,21 +263,21 @@ lazy val remoteTests = project
     }
   )
 
-lazy val publishedProjects = Seq("remote", "remoteCdi", "remoteEmber", "player")
+lazy val publishedProjects = Seq("remote", "remoteCdi", "remoteEmber", "remoteTestkit", "player", "sbtScalaEeRemote")
 
 lazy val reflectionCheck = taskKey[Unit]("Reads the class files of the published JARs and fails where one uses reflection at run time.")
 lazy val playerCheck     = taskKey[Unit]("The player's size against its budget, 60 KiB with gzip (B-R1).")
 
 lazy val root = project
   .in(file("."))
-  .aggregate(remote, remoteCdi, remoteEmber, player, playerApp, emberIsland, playerTests, remoteTests)
+  .aggregate(remote, remoteCdi, remoteEmber, remoteTestkit, sbtScalaEeRemote, player, playerApp, emberIsland, playerTests, remoteTests)
   .settings(
     name := "scala-ee-remote-root",
     notPublished,
     addCommandAlias("publishAllLocal", publishedProjects.map(_ + "/publishLocal").mkString(";", ";", "")),
     reflectionCheck := Def.uncached {
       val converter = fileConverter.value
-      val jars      = (Compile / packageBin).all(ScopeFilter(inProjects(publishedProjects.map(LocalProject(_))*))).value
+      val jars      = (Compile / packageBin).all(ScopeFilter(inProjects(publishedProjects.filterNot(_ == "sbtScalaEeRemote").map(LocalProject(_))*))).value
       ReflectionScan.run(jars.map(jar => converter.toPath(jar).toFile), Nil, (ThisBuild / baseDirectory).value / "target" / "reflection-scan.txt", streams.value.log)
     },
     playerCheck := Def.uncached {

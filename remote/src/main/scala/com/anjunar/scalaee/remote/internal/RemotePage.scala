@@ -8,7 +8,7 @@ import com.anjunar.scalaee.ui.forms.FormMemory
 import com.anjunar.scalaee.ui.memory.PageMemory
 import com.anjunar.scalaee.ui.remote.{LivePage, RemoteProtocolException}
 
-import java.util.concurrent.Semaphore
+import java.util.concurrent.{CountDownLatch, Semaphore, TimeUnit}
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
 import scala.concurrent.duration.*
 
@@ -214,6 +214,13 @@ private[remote] final class RemotePage(
       try guarded { keeper.take(); end(RemoteWord.Stop) }
       finally done()
     }
+  }
+
+  /** Waits for the end of everything that waits for the page's turn now: the test kit's. */
+  def settled(): Unit = {
+    val done = new CountDownLatch(1)
+    live.environment.dispatcher.execute(() => done.countDown())
+    val _ = done.await(10, TimeUnit.SECONDS)
   }
 
   /** The watcher comes by. */

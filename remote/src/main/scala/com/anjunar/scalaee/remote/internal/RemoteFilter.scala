@@ -102,10 +102,20 @@ private[remote] final class RemoteFilter extends HttpFilter {
     request.getHeaders("Upgrade").flatMap(_.split(',')).exists(_.trim.equalsIgnoreCase("websocket"))
 
   private def pass(pages: RemotePages, owner: Owner, request: HttpServletRequest, response: HttpServletResponse, chain: FilterChain): Unit = {
-    RemoteHandshake.caller.set(new RemoteHandshake.Caller(pages, owner, new PageHttpRequest.Arrival(request), pages.settings.scopes.arrive(request)))
-    try chain.doFilter(request, response)
-    finally RemoteHandshake.caller.remove()
+    val caller = new RemoteHandshake.Caller(pages, owner, new PageHttpRequest.Arrival(request), pages.settings.scopes.arrive(request))
+    val taker  = RemoteHandshake.taker.get
+    if (taker != null) {
+      taker.nn(caller)
+      response.status = HttpServletResponse.SC_NO_CONTENT
+    } else {
+      RemoteHandshake.caller.set(caller)
+      try chain.doFilter(request, response)
+      finally RemoteHandshake.caller.remove()
+    }
   }
+
+  /** The applications, for the test kit. */
+  def pages: Seq[RemotePages] = applications.values.toSeq
 
   private val listener = new HttpSessionListener with ServletContextListener {
     override def sessionDestroyed(event: HttpSessionEvent): Unit =

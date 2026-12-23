@@ -126,7 +126,7 @@ final class TestServer(
 object TestServer {
   final val Secret = "the secret of the tests, and of nobody else"
 
-  private val container = SeContainerInitializer().initialize()
+  private[tests] val container = SeContainerInitializer().initialize()
 
   /** The server of the browser checks: its port, and the program of `/client`. It stops when its input ends. */
   def main(args: Array[String]): Unit = {
