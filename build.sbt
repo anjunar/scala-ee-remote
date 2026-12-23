@@ -6,6 +6,7 @@
 //                  for the browser tests, which run a page and its browser in one document.
 //   remote-client  the browser's program (16.4), the same for every application. Not published by itself.
 //   remote-cdi     scala-ee-remote-cdi: the contexts of CDI around a page (16.9). For the JVM.
+//   remote-testkit scala-ee-remote-testkit: a page in a test, used as its user does it, without a browser (16.10). For the JVM.
 //   sample         an application with a sign-in, on a server of its own: `sbt sample/run`. Its tests are those of the
 //                  whole way, from the browser's request to the page and back. Not published.
 //   browser-tests  the pages of the Playwright suite in npm/browser-tests. Not published.
@@ -17,6 +18,7 @@
 //
 // Checks
 //   remote/testFull remoteJS/testFull   the page's end, on the JVM and on Node.js
+//   remoteTestkit/testFull sample/testFull   the test kit, and with it the whole way on a server
 //   npm/browser-tests                   Playwright; needs browserTests/fastLinkJS and sample/sampleClasspath
 
 import com.jsuereth.sbtpgp.PgpKeys.gpgCommand
@@ -108,6 +110,8 @@ def remoteRow(platform: String): Seq[Setting[?]] = Def.settings(
     "org.scalatest" %% "scalatest"              % scalatestV % Test
   ),
   Test / unmanagedSources ++= tier1Probe((ui("browser-conformance") / sourceDirectory).value),
+  // What the test kit knows of a browser, which depends on this module itself.
+  Test / unmanagedSources += (ThisBuild / baseDirectory).value / "remote-testkit" / "src" / "main" / "scala" / "com" / "anjunar" / "scalaee" / "ui" / "remote" / "testkit" / "Mirror.scala",
   Compile / sourceGenerators += Def.task {
     val _      = (remoteClient / Compile / fullLinkJS).value
     val linked = (remoteClient / Compile / fullLinkJS / scalaJSLinkerOutputDirectory).value / "main.js"
@@ -149,10 +153,20 @@ lazy val remoteCdi = project
     libraryDependencies += "com.anjunar" %% "scala-ee-servlet-cdi" % servletV
   )
 
+/** A page in a test (16.10). */
+lazy val remoteTestkit = project
+  .in(file("remote-testkit"))
+  .dependsOn(remote)
+  .settings(
+    name := "scala-ee-remote-testkit",
+    notPublished,
+    libraryDependencies += "org.scalatest" %% "scalatest" % scalatestV % Test
+  )
+
 /** An application as one is written with Remote. */
 lazy val sample = project
   .in(file("sample"))
-  .dependsOn(remoteCdi, ui("browser-router"), ui("browser-forms"))
+  .dependsOn(remoteCdi, remoteTestkit % Test, ui("browser-router"), ui("browser-forms"))
   .enablePlugins(ScalaEeCdiPlugin)
   .settings(
     name            := "scala-ee-remote-sample",
@@ -193,5 +207,5 @@ lazy val browserTests = project
 
 lazy val root = project
   .in(file("."))
-  .aggregate(remote, remoteJS, remoteClient, remoteCdi, sample, browserTests)
+  .aggregate(remote, remoteJS, remoteClient, remoteCdi, remoteTestkit, sample, browserTests)
   .settings(name := "scala-ee-remote-root", notPublished)

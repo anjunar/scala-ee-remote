@@ -1,13 +1,14 @@
-package com.anjunar.scalaee.ui.remote
+package com.anjunar.scalaee.ui.remote.testkit
 
 import com.anjunar.scalaee.ui.browser.Engine
 
 import scala.collection.mutable
 
 /** A browser's side of the protocol (docs/ARCHITECTURE.md 16.3) without a browser: it keeps what the messages say, and
-  * throws at a message that says something of a node it does not have.
+  * throws at a message that says something of a node it does not have. It is the base of [[TestPage]], and what the tests of
+  * `remote` itself look at.
   */
-final class Mirror {
+private[remote] final class Mirror {
   import Mirror.*
 
   var root: Element                 = new Element("")
@@ -128,7 +129,7 @@ final class Mirror {
   def text: String                       = root.textContent
 }
 
-object Mirror {
+private[remote] object Mirror {
   sealed trait Node { var parent: Element | Null = null }
 
   final class Text(var text: String) extends Node
@@ -157,23 +158,14 @@ object Mirror {
     def attribute(name: String): String = attributes.getOrElse(name, "")
   }
 
-  /** One text for a node with everything in it, in the browser and in the page: to compare them. */
+  /** One text for a node with everything in it, to compare what the browser has with what the page has. */
   def show(node: Node): String = node match {
     case text: Text       => s"'${text.text}'"
     case element: Element =>
       shown(element.tag, element.attributes.toMap, element.styles.toMap, element.properties.toMap, element.listeners.toString, element.children.toVector.map(show))
   }
 
-  def show(node: RemoteNode): String = node match {
-    case text: RemoteText       => s"'${text.getText}'"
-    case element: RemoteElement =>
-      shown(
-        element.tagName, element.attributePairs.toMap, element.stylePairs.toMap,
-        element.shownProperties.toMap, Engine.parseJson(element.shownListeners.mkString("[", ",", "]")).toString, element.shownChildren.toVector.map(show)
-      )
-  }
-
-  private def shown(
+  def shown(
       tag: String, attributes: Map[String, String], styles: Map[String, String], properties: Map[String, Any],
       listeners: String, children: Vector[String]
   ): String = {

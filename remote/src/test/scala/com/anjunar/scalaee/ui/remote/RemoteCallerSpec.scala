@@ -9,6 +9,7 @@ import com.anjunar.scalaee.ui.html.Button.button
 import com.anjunar.scalaee.ui.html.Div.div
 import com.anjunar.scalaee.ui.html.EventDsl.onClick
 import com.anjunar.scalaee.ui.html.TextComponent.text
+import com.anjunar.scalaee.ui.remote.testkit.Mirror
 import com.anjunar.scalaee.websocket.{HandshakeRequest, HandshakeResponse, ServerEndpointConfig}
 import org.scalatest.funsuite.AsyncFunSuite
 

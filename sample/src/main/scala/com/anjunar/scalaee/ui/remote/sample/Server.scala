@@ -54,8 +54,8 @@ private object SignIn extends HttpFilter {
       case None if request.method == "POST" && request.servletPath == "/sign-in" =>
         request.getSession().setAttribute(User, request.getParameter("user").filter(_.nonEmpty).getOrElse("somebody"))
         response.sendRedirect("/")
-      case None if request.getHeader("Upgrade").nonEmpty => response.sendError(HttpServletResponse.SC_FORBIDDEN)
-      case None                                          =>
+      case None if request.getHeader("Upgrade").exists(_.equalsIgnoreCase("websocket")) => response.sendError(HttpServletResponse.SC_FORBIDDEN)
+      case None =>
         response.contentType = "text/html; charset=utf-8"
         response.setHeader("Cache-Control", "no-store")
         response.writer.write(

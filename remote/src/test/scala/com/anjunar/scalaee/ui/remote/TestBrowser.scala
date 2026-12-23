@@ -1,6 +1,7 @@
 package com.anjunar.scalaee.ui.remote
 
 import com.anjunar.scalaee.ui.browser.Engine
+import com.anjunar.scalaee.ui.remote.testkit.Mirror
 import com.anjunar.scalaee.websocket.{CloseReason, Session}
 
 import java.io.IOException

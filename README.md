@@ -96,11 +96,28 @@ class UiEndpoint(pages: Pages) extends RemoteEndpoint(pages.ui)
 [sample](sample/src/main/scala/com/anjunar/scalaee/ui/remote/sample): `sbt sample/run`, then http://127.0.0.1:8080, with any name
 to sign in.
 
+## Testing a page
+
+`scala-ee-remote-testkit` uses a page as its user does, without a browser and without waiting times:
+
+```scala
+val browser = new TestBrowser(server.address)        // the application on a free port, with its sign-in
+browser.post("/sign-in", "user" -> "ada")
+val page = browser.open("/new")
+page.field("Name").enter("Joan")
+page.button("Save").click()
+page.await(page.title == "Customers")
+```
+
+A second window is `browser.open` again, another user another `TestBrowser`. `page.lose()` and `comeBack()` break the connection,
+`remake()` is a restart of the server. `TestPage(ui, "/new")` does without a server. The sample's
+[tests](sample/src/test/scala/com/anjunar/scalaee/ui/remote/sample/OfficeSpec.scala) show it all.
+
 The design, with the reasons for it and what it costs, is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## What it does not have
 
-The Remote on `master` has these, and this one does not: islands, files up and down, dragging and windows that move, form states that the browser keeps encrypted over a reload, a test kit, and `remoteCheck`.
+The Remote on `master` has these, and this one does not: islands, files up and down, dragging and windows that move, form states that the browser keeps encrypted over a reload, and `remoteCheck`.
 
 ## Building from source
 
@@ -108,6 +125,7 @@ JDK 25 and sbt 2.1. The browser tests need Node.js and Playwright.
 
 ```
 sbt "remote/testFull; remoteJS/testFull"      the page's end, on the JVM and on Node.js
+sbt "remoteTestkit/testFull; sample/testFull" the test kit, and with it an application on a server
 sbt "browserTests/fastLinkJS; sample/sampleClasspath"
                                               then in npm/browser-tests: npm install, npx playwright test
 ```

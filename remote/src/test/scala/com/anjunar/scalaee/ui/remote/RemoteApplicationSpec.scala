@@ -20,6 +20,7 @@ import com.anjunar.scalaee.ui.html.EventDsl.{on, onClick}
 import com.anjunar.scalaee.ui.html.Head.head
 import com.anjunar.scalaee.ui.html.Heading.heading
 import com.anjunar.scalaee.ui.html.TextComponent.text
+import com.anjunar.scalaee.ui.remote.testkit.Mirror
 import com.anjunar.scalaee.ui.router.{At, Page, PageContract, RouteFailure, Router, RouterConfig}
 import com.anjunar.scalaee.ui.router.RouterLink.routerLink
 import com.anjunar.scalaee.ui.viewport.Viewport.viewport

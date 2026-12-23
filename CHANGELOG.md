@@ -12,9 +12,10 @@
   user who does something keeps the session alive.
 * **`scala-ee-remote-cdi`**: `inject[T]` in a page, with a request context as long as the page and the context of the browser's session.
   `RemoteSettings.withScope` is the seam for it, and for other containers.
+* **`scala-ee-remote-testkit`**: a page in a test, used as its user does it, with a server or without one.
 * `sample`, an application with a sign-in on a server of its own: `sbt sample/run`.
 * It replaces everything that 0.9.0 has, whose interface is another one. Not there yet: islands, `scala-ee-remote-ember`,
-  files, dragging, the form states that the browser keeps encrypted, the test kit, `remoteView` and
+  files, dragging, the form states that the browser keeps encrypted, `remoteView` and
   the plug-in.
 * It is not published. It builds with Scala EE UI as it will be in 1.3, at the commit that `build.sbt` names, not with 1.2.0, and
   must not be on one class path with `scala-ee-ui-remote`.

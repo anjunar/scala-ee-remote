@@ -3,6 +3,7 @@ package com.anjunar.scalaee.ui.remote
 import com.anjunar.scalaee.ui.browser.{Engine, RenderRoot}
 import com.anjunar.scalaee.ui.browser.conformance.{Box, BrowserProbe, Field, NodeReader, ProbeButton}
 import com.anjunar.scalaee.ui.component.{AbstractComponent, HostNode}
+import com.anjunar.scalaee.ui.remote.testkit.Mirror
 import com.anjunar.scalaee.ui.ssr.conformance.StringProbe
 import com.anjunar.scalaee.ui.ssr.SsrNode
 import com.anjunar.scalaee.ui.testkit.NativeTree

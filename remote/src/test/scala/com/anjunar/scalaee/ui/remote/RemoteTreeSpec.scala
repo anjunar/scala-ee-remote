@@ -2,6 +2,7 @@ package com.anjunar.scalaee.ui.remote
 
 import com.anjunar.scalaee.property.Property
 import com.anjunar.scalaee.ui.browser.{Engine, EventRule, Keys, PrimaryClick, Watch}
+import com.anjunar.scalaee.ui.remote.testkit.Mirror
 import org.scalatest.funsuite.AnyFunSuite
 
 import scala.util.Random
@@ -38,9 +39,19 @@ class RemoteTreeSpec extends AnyFunSuite {
       out.toString
     }
 
+    /** What the page has, as `Mirror.show` says what the browser has. */
+    private def meantAs(node: RemoteNode): String = node match {
+      case text: RemoteText       => s"'${text.getText}'"
+      case element: RemoteElement =>
+        Mirror.shown(
+          element.tagName, element.attributePairs.toMap, element.stylePairs.toMap,
+          element.shownProperties.toMap, Engine.parseJson(element.shownListeners.mkString("[", ",", "]")).toString, element.shownChildren.toVector.map(meantAs)
+        )
+    }
+
     private def check(): Unit = {
       val shown = mirror.root.children.toVector.map(Mirror.show)
-      val meant = tree.root.shownChildren.toVector.map(Mirror.show)
+      val meant = tree.root.shownChildren.toVector.map(meantAs)
       assert(shown == meant)
       assert(mirror.size == tree.size)
     }

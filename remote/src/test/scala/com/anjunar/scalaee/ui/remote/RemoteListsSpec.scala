@@ -11,6 +11,7 @@ import com.anjunar.scalaee.ui.dsl.DslLayer
 import com.anjunar.scalaee.ui.html.Button.button
 import com.anjunar.scalaee.ui.html.EventDsl.onClick
 import com.anjunar.scalaee.ui.html.TextComponent.text
+import com.anjunar.scalaee.ui.remote.testkit.Mirror
 import org.scalatest.funsuite.AsyncFunSuite
 
 import scala.concurrent.{ExecutionContext, Future}

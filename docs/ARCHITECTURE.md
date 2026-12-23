@@ -165,7 +165,17 @@ A message over a WebSocket is no request: it brings no session, no user and no c
 
 **CDI** is the scope that `scala-ee-remote-cdi` brings. A page is one request that lasts: `RemoteCdi` begins a request context for it (Scala EE UI's `RenderScopes`) and attaches the context of the browser's session, whose state the handshake has kept. They are there in every turn of the page, a timer's and a `Future`'s included, and the request's beans end with the page and not with a connection. `HttpServletRequest` is the page's: its address and parameters, and all else of the request that the browser connected with. `RemoteCdi.first` gives the first answer the same surroundings, so a component injects the same way in both.
 
-### 16.10 Not in it
+### 16.10 A page in a test
+
+`scala-ee-remote-testkit` is a browser without a browser: a `TestPage` speaks the protocol of 16.3, keeps the tree that it is told, and does what a user does. A field is found by its label and a button by what it reads, as a user finds them; a click goes through the rules of the listeners like the program's `hear`, and does what a browser does by it: a tick changes, a form is sent, `Enter` presses its button, a field that is left says that it has changed. What no user could do fails and says why: a button that is disabled, hidden, or there twice.
+
+A call that does something returns when the page is done with it, since the protocol numbers events and says which are done. What a handler leaves to `later`, a timer or a service comes after that, and is waited for: `await` for any condition, and every lookup until there is such an element. No test sleeps.
+
+There are two ways to a page. `TestBrowser(address)` is for the whole application on a server of its own: it asks for documents, sends forms, keeps its cookies, follows the document's `RemoteClient.script`, and so meets the deployment's sign-in, its sessions and its beans. `TestPage(ui)` is for a page alone, whose messages are calls. Both lose their connection and come back when the test says so, and `remake` is what a page goes through at a restart of the server.
+
+It does not lay out: nothing has a size or a place, and a list shows the rows of its first height. What depends on that is for a browser's test.
+
+### 16.11 Not in it
 
 JavaFX, Android and iOS as a remote client. The protocol knows elements and attributes; for a toolkit it would need a vocabulary of its own. Pages that are part local and part remote. A page that moves to another server.
 
