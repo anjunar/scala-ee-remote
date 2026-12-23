@@ -33,7 +33,11 @@ const turn = async (page, scroller, by) => {
     while (frames < 10 || performance.now() - since < 330) {
       await new Promise(requestAnimationFrame);
       if (box.scrollTop === at) frames++; else { [at, since, frames] = [box.scrollTop, performance.now(), 0]; places.push(at); }
-      if (performance.now() - begun > 10000) throw new Error(`The list does not stand still: ${places.length} places, the last ${places.slice(-12)}`);
+      if (performance.now() - begun > 10000) {
+        const told = listFixtures.told(0), heard = listFixtures.heard(0);
+        throw new Error([`The list does not stand still: ${places.length} places, the last ${places.slice(-12)}`,
+          'Told:', ...told.slice(-16), 'Heard:', ...heard.slice(-10)].join('\n').slice(0, 12000));
+      }
     }
   });
   await settled(page);
