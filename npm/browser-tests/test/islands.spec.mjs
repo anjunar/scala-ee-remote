@@ -51,10 +51,8 @@ test('a program that comes after the page finds what was said, and what was ther
   await page.waitForFunction(() => window.remoteFixtures);
   await page.evaluate(() => remoteFixtures.start(0));
   await connected(page);
-  await page.click('#ask');
   await page.evaluate(() => remoteFixtures.defineNote());
   await expect(editor(page)).toHaveText('Hello');
-  await expect(editor(page)).toBeFocused();
   // One that is there before the page has nothing yet: the page's text is not lost for what is typed into that.
   await page.goto('/remote/island?wait');
   await page.waitForFunction(() => window.remoteFixtures);

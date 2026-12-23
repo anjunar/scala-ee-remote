@@ -414,24 +414,25 @@ private[remote] object RemoteElement {
     }
 
     /** `[name, flags, keys, ignored, pace]`, shorter where the rest is empty, and the name alone where all of it is; nothing at
-      * all of a listener that wants nothing. What a run of events comes down to is left to the page, but for an island's.
+      * all of a listener that wants nothing. The pause of a debounced one is left to the page, but for an island's: a field hears of what
+      * is typed for its model as well, and so the browser tells it anyway.
       */
     def written: String = {
-      val now   = current
-      val pace  = if (isPacedThere) now.pace else 0
-      val flags = (if (pace > 0) now.flags else now.flags & ~(EventRule.Debounce | EventRule.Throttle)) | (if (isAtWindow) AtWindow else 0)
-      val out   = new JsonText
+      val now     = current
+      val flags   = (if (isPacedThere) now.flags else now.flags & ~EventRule.Debounce) | (if (isAtWindow) AtWindow else 0)
+      val hasPace = (flags & (EventRule.Debounce | EventRule.Throttle)) != 0
+      val out     = new JsonText
       if (now.isNever) ""
       else if (flags == 0 && now.keys.isEmpty && now.ignored.isEmpty) out.string(eventName).toString
       else {
         out.raw('[').string(eventName).raw(',').number(flags)
-        if (now.keys.nonEmpty || now.ignored.nonEmpty || pace > 0) {
+        if (now.keys.nonEmpty || now.ignored.nonEmpty || hasPace) {
           out.raw(",[")
           now.keys.zipWithIndex.foreach { (key, i) => if (i > 0) out.raw(','); out.string(key) }
           out.raw(']')
         }
-        if (now.ignored.nonEmpty || pace > 0) out.raw(',').string(now.ignored)
-        if (pace > 0) out.raw(',').number(pace)
+        if (now.ignored.nonEmpty || hasPace) out.raw(',').string(now.ignored)
+        if (hasPace) out.raw(',').number(now.pace)
         out.raw(']').toString
       }
     }

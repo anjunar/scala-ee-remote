@@ -59,8 +59,11 @@ final class RemoteClient(
   private var nodes = new Native.Map[Int, dom.Node]
   private var last  = 0
 
-  // The numbers of the last message from the server and of the last event to it, and the events that it is not done with.
-  private var got    = 0
+  // The numbers of the last message from the server, of the last that it knows to be here, and of the last event to it, the
+  // events that it is not done with, and the timer until which an event may say what is here.
+  private var got     = 0
+  private var proved  = 0
+  private var proving = 0
   private var said   = 0
   private var done   = 0
   private val undone = js.Array[Event]()
@@ -69,13 +72,10 @@ final class RemoteClient(
   private val typed    = new Native.Set[dom.Element]
   private val listened = new Native.Set[String]
 
-  // Events that come faster than a page can answer, by what they are and where: the newest of each, until the server is
-  // done with the one before.
-  private val pending = new Native.Map[String, Event]
+  // Events that come in runs, by what they are and where: a scroll, typing, or what a listener wants to hear less often.
+  private val runs    = new Native.Map[String, Run]
+  // The listeners that hear nothing more until the server is done with the event of this number.
   private val waiting = new Native.Map[String, Int]
-
-  // What the listeners of islands hear only once a pause is over, by what it is and where.
-  private val held = new Native.Map[String, Held]
 
   // What the server said of listeners, in the order in which both sides count it, and the elements that listen at the window.
   private val rules    = js.Array[Rule]()
@@ -293,7 +293,9 @@ final class RemoteClient(
       if (isDefined(message.`do`)) each(known(message.`do`))(operation => operate(operation))
       keepFocus(active, chosen)
       got = known(message.n)
-      write(js.Dynamic.literal(seen = got))
+      // The next event says so as well. The first message is large, and a page does not send many more than these.
+      if (isDefined(message.token) || got - proved >= MostUnproved) prove()
+      else if (proving == 0) proving = window.setTimeout(() => prove(), ProveWithin)
       if (isDefined(message.token)) {
         welcome()
         repeatEdits()
@@ -305,12 +307,24 @@ final class RemoteClient(
       restoreScroll()
     }
 
+  /** The server may forget what is here. */
+  private def prove(): Unit = {
+    if (isUp && got > proved) write(js.Dynamic.literal(seen = got))
+    isProved()
+  }
+
+  private def isProved(): Unit = {
+    window.clearTimeout(proving)
+    proving = 0
+    proved = got
+  }
+
   /** The page that Back or Forward led to may still load when the server is done with the event: then it is too short to
     * be scrolled there, and the next message may help, unless the user does something else by then.
     */
   private def restoreScroll(): Unit =
     if (backAt != 0 && done >= backAt) {
-      if (backTo >= 0 && said == backAt) window.scrollTo(0, backTo.toInt)
+      if (backTo >= 0 && said == backAt) window.asInstanceOf[js.Dynamic].scrollTo(0, backTo)
       if (backTo < 0 || said != backAt || Math.abs(scrolled - backTo) < 2) backAt = 0
     }
 
@@ -333,24 +347,49 @@ final class RemoteClient(
   private def finish(number: Int): Unit = {
     done = number
     while (undone.length > 0 && undone(0).n <= number) undone.shift()
-    waiting.forEach { (event, key) =>
-      if (event <= number) {
-        waiting.delete(key)
-        if (pending.has(key)) {
-          val next = known(pending.get(key))
-          pending.delete(key)
-          tellNewest(key, next)
-        }
-      }
+    waiting.forEach((event, key) => if (event <= number) { val _ = waiting.delete(key) })
+    runs.forEach { (run, key) =>
+      if (run.event != null) attempt(run)
+      else if (run.timer == 0 && run.told <= number) { val _ = runs.delete(key) }
     }
   }
 
-  private def tellNewest(key: String, event: Event): Unit =
-    if (waiting.has(key)) pending.set(key, event)
-    else {
-      tell(event)
-      waiting.set(key, said)
+  /** Tells `event` as its run allows, and of those that have to wait the newest only: once no other one has come for the time beyond
+    * [[Pause]], or else at once and then every `pace` milliseconds, if the server is done with the one before by then.
+    */
+  private def tellInRun(key: String, event: Event, pace: Int): Unit = {
+    val known = orNull(runs.get(key))
+    val run   = if (known != null) known else new Run
+    if (known == null) runs.set(key, run)
+    run.event = event
+    run.pace = pace
+    if (pace >= Pause) rest(run, pace - Pause)
+    attempt(run)
+  }
+
+  private def rest(run: Run, time: Int): Unit = {
+    window.clearTimeout(run.timer)
+    run.timer = window.setTimeout(() => {
+      run.timer = 0
+      attempt(run)
+    }, time)
+  }
+
+  private def attempt(run: Run): Unit =
+    if (run.timer == 0 && run.told <= done && run.event != null) {
+      tellNow(run)
+      if (run.pace > 0 && run.pace < Pause) rest(run, run.pace)
     }
+
+  private def tellNow(run: Run): Unit = {
+    val event = run.event
+    run.event = null
+    tell(event)
+    run.told = said
+  }
+
+  /** Tells what waits: something else is to be told, and it happened before. */
+  private def release(): Unit = runs.forEach((run, _) => if (run.event != null) tellNow(run))
 
   // ------------------------------------------------------------------------------------------------ the first tree
 
@@ -369,8 +408,8 @@ final class RemoteClient(
       val isEntered = isTrue(of(control).edited) && !(isIsland(control) && last == 0)
       edits.set(name, if (!edits.has(name) && isEntered) new Edit(valueOf(control), selection(control)) else null)
     }
-    held.forEach((waits, _) => waits.event = null)
-    held.clear()
+    runs.forEach((run, _) => run.event = null)
+    runs.clear()
     nodes.forEach { (node, _) =>
       of(node).said = js.undefined
       of(node).told = js.undefined
@@ -380,6 +419,7 @@ final class RemoteClient(
     }
     nodes = new Native.Map[Int, dom.Node]
     last = 0
+    proved = 0
     said = 0
     done = 0
     undone.length = 0
@@ -392,7 +432,6 @@ final class RemoteClient(
     atWindow.clear()
     rules.length = 0
     waiting.clear()
-    pending.clear()
     backAt = 0
     number(container)
     // What the user has scrolled is where it was, though what is in it may be other rows by now.
@@ -647,7 +686,7 @@ final class RemoteClient(
     element.scrollTop = top
     element.scrollLeft = left
     // An event that is on its way tells of an earlier place.
-    if (waiting.has("scroll" + numberOf(element))) scrolledTo(element)
+    if (runs.has("scroll " + numberOf(element))) scrolledTo(element)
     else {
       of(element).place = js.Array(top, left)
       tellPlace(element)
@@ -672,7 +711,7 @@ final class RemoteClient(
   private def scrolledTo(element: dom.Element): Unit = {
     val message = details(js.Dynamic.literal(`type` = "scroll", target = element).asInstanceOf[dom.Event])
     message.on = numberOf(element)
-    tellNewest("scroll" + numberOf(element), message)
+    tellInRun("scroll " + numberOf(element), message, 0)
   }
 
   private def forget(node: dom.Node): Unit = {
@@ -884,10 +923,9 @@ final class RemoteClient(
   private def hand(event: dom.Event, target: dom.Node): Unit = {
     val source      = event.asInstanceOf[js.Dynamic]
     var node        = target
-    // The listener that hears of it later, if nobody does at once.
-    var paced: Rule = null
     val isAt        = event.target eq window
-    var isWanted    = false
+    // How soon it is to be told: the soonest that one of the listeners wants, `Never` if none does.
+    var pace        = Never
     var isStopped   = false
     var isPrevented = event.defaultPrevented
     // What the server cannot know of the listeners that do not get it, and those that get no other one until it has answered.
@@ -920,12 +958,10 @@ final class RemoteClient(
           if (rule.length > 3 && isNamed(rule(3).asInstanceOf[String]) && isInside(event.target, rule(3).asInstanceOf[String], if (isWindow) null else element)) refused.push(js.Array[js.Any](place, rule(3)))
           else {
             val key = event.`type` + " " + place
-            if (rule.length > 4) paced = rule
-            else if (!has(rule, EventRule.OneAtATime)) isWanted = isWanted || !has(rule, EventRule.Silent)
-            else if (waiting.has(key)) refused.push(js.Array[js.Any](place, ""))
-            else {
-              isWanted = true
-              once.push(key)
+            if (has(rule, EventRule.OneAtATime) && waiting.has(key)) refused.push(js.Array[js.Any](place, ""))
+            else if (has(rule, EventRule.OneAtATime) || !has(rule, EventRule.Silent)) {
+              pace = Math.min(pace, paceOf(event, rule))
+              if (has(rule, EventRule.OneAtATime)) once.push(key)
             }
             if (has(rule, EventRule.Prevent)) {
               isPrevented = true
@@ -947,23 +983,16 @@ final class RemoteClient(
       watches.forEach((looking, _) => alignHeader(looking))
       watches.forEach((looking, _) => if (looking.nodes(0) eq event.target) remember(looking))
       // The echo of what the server did itself.
-      isWanted = isWanted && isMoved(target.asInstanceOf[dom.Element])
+      if (!isMoved(target.asInstanceOf[dom.Element])) pace = Never
     }
-    if (isWanted || paced != null) {
+    if (pace != Never) {
+      val number  = if (target == null) 0 else numberOf(target)
       val message = details(event)
-      message.on = if (target == null) 0 else numberOf(target)
+      message.on = number
       if (refused.length > 0) message.not = refused
       if (target != null && (event.target ne target)) message.inner = 1
-      if (!isWanted) hold(event.`type` + " " + message.on, message, paced)
-      else if (Fast.asInstanceOf[js.Dynamic].includes(event.`type`).asInstanceOf[Boolean])
-        tellNewest(if (event.`type` == "scroll") event.`type` + numberOf(target) else event.`type`, message)
+      if (pace != Now) tellInRun(if (isFast(event) && event.`type` != "scroll") event.`type` else event.`type` + " " + number, message, pace)
       else {
-        // What waits happened before.
-        pending.forEach { (earlier, key) =>
-          tell(earlier)
-          waiting.set(key, said)
-        }
-        pending.clear()
         release()
         tell(message)
         each(once)(key => waiting.set(key, said))
@@ -971,30 +1000,16 @@ final class RemoteClient(
     }
   }
 
-  /** Tells `event` when no other one has come for as long as `rule` says, or at once and then one in each such time. */
-  private def hold(key: String, event: Event, rule: Rule): Unit = {
-    val before      = orNull(held.get(key))
-    val isThrottled = has(rule, EventRule.Throttle)
-    if (before != null && isThrottled) before.event = event
-    else {
-      if (before != null) window.clearTimeout(before.timer)
-      val waits = new Held(if (isThrottled) null else event)
-      held.set(key, waits)
-      waits.timer = window.setTimeout(() => {
-        val last = waits.event
-        if (orNull(held.get(key)) eq waits) held.delete(key)
-        if (last != null) if (isThrottled) hold(key, last, rule) else tell(last)
-      }, rule(4).asInstanceOf[Int])
-      if (isThrottled) tell(event)
-    }
-  }
+  /** How soon a listener wants an event that comes in a run, for [[tellInRun]]: as its rule says, and if that says nothing, typing in some steps
+    * and what is faster than an answer as fast as those come. Any other event is told [[Now]].
+    */
+  private def paceOf(event: dom.Event, rule: Rule): Int =
+    if (rule.length > 4) rule(4).asInstanceOf[Int] + (if (has(rule, EventRule.Debounce)) Pause else 0)
+    else if (event.`type` == "input") TypingPace
+    else if (isFast(event)) 0
+    else Now
 
-  /** Tells what is held: something else has happened, and it happened before. */
-  private def release(): Unit = held.forEach { (waits, _) =>
-    val event = waits.event
-    waits.event = null
-    if (event != null) tell(event)
-  }
+  private def isFast(event: dom.Event): Boolean = Fast.asInstanceOf[js.Dynamic].includes(event.`type`).asInstanceOf[Boolean]
 
   /** Whether an event at `target` comes from a match of `selector`, or from below one, and that is within `outer`, or
     * anywhere if there is none.
@@ -1044,7 +1059,7 @@ final class RemoteClient(
     }
   }
 
-  private def tellNews(): Unit = if (news.size > 0) tellNewest("#", js.Dynamic.literal("type" -> "#").asInstanceOf[Event])
+  private def tellNews(): Unit = if (news.size > 0) tellInRun("#", js.Dynamic.literal("type" -> "#").asInstanceOf[Event], 0)
 
   /** A table's header goes along with its rows sideways. */
   private def alignHeader(looking: Looking): Unit =
@@ -1119,9 +1134,9 @@ final class RemoteClient(
       event.n = said
       val values = js.Array[js.Any]()
       typed.forEach { control =>
-        // An island may take long to write down what it holds: not for something that the user has not done.
-        val waits = if (isNumbered(control)) orNull(held.get("input " + numberOf(control))) else null
-        if (waits == null || waits.event == null) {
+        // Its `input` brings the value, which an island may take long to write down.
+        val run = if (isNumbered(control)) orNull(runs.get("input " + numberOf(control))) else null
+        if (run == null || run.event == null) {
           typed.delete(control)
           if (isNumbered(control)) {
             values.push(written(control))
@@ -1136,6 +1151,10 @@ final class RemoteClient(
         news.forEach((numbers, number) => found.push(js.Array[js.Any](number).concat(numbers.asInstanceOf[js.Array[js.Any]])))
         news.clear()
         event.news = found
+      }
+      if (isMet && got > proved) {
+        event.seen = got
+        isProved()
       }
       undone.push(event)
       if (isMet) write(event)
@@ -1204,6 +1223,7 @@ object RemoteClient {
     var news: js.Array[js.Any]
     var not: js.Array[js.Any]
     var inner: Int
+    var seen: Int
   }
 
   /** What a listener wants: its event's name, the flags of an `EventRule`, its keys, the selector that it ignores, and how many
@@ -1248,10 +1268,19 @@ object RemoteClient {
     var place: js.UndefOr[js.Array[Double]]
   }
 
-  /** What waits for the end of a pause, `null` if it has been told by now. */
-  private final class Held(var event: Event) {
-    var timer: Int = 0
+  /** Events of one kind at one place: the newest if that is not told yet, the last that was, and the timer until whose end none is. */
+  private final class Run {
+    var event: Event = null
+    var told: Int    = 0
+    var timer: Int   = 0
+    var pace: Int    = 0
   }
+
+  // How soon an event is told, see `tellInRun`: beyond `Pause` it is the time in which no other one may come.
+  private final val Now        = -1
+  private final val TypingPace = 300
+  private final val Pause      = 1 << 30
+  private final val Never      = Int.MaxValue
 
   private final class Edit(val value: js.Any, val chosen: js.Array[Int])
 
@@ -1259,6 +1288,8 @@ object RemoteClient {
   private final val StateKey       = "ui-remote-state"
   private final val HeadMarker     = "data-ui-head"
   private final val PingEvery      = 20000
+  private final val ProveWithin    = 1000
+  private final val MostUnproved   = 4
 
   /** A WebSocket's code for one that the server does not want. */
   final val Refused = 1008

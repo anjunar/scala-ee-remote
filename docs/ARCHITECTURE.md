@@ -63,7 +63,7 @@ JSON messages over a WebSocket. Both directions are queues with numbers. The pag
 | `{"n", "type": "#", "news"}` | What the watches tell, without an event |
 | `{"n", "url"}` | Back or Forward led here |
 | `+…`, `=…` | A part of a long message, and its last (16.13) |
-| `{"seen": n}`, `{"ping": 1}`, `{"leave": 1}` | Message `n` arrived; somebody is there; the user goes for good |
+| `{"seen": n}`, `{"ping": 1}`, `{"leave": 1}` | Message `n` arrived, which an event may say as well; somebody is there; the user goes for good |
 
 | From the server | |
 |---|---|
@@ -87,11 +87,13 @@ JSON messages over a WebSocket. Both directions are queues with numbers. The pag
 * `on("keydown", Keys("ArrowDown", "Enter").prevent) { … }` for keys. Only these are prevented, and only these are told, so typing in a field with a shortcut sends nothing per key.
 * `onWindow("keydown", Keys("s").withShortcut.prevent) { … }` for what happens anywhere in the window.
 
-In a local page they do the same. A rule goes to the browser with the listener, and the browser applies it as the event happens. Many listeners have the same: a rule that has been said once is a number afterwards, which both sides count, so a table's row does not say again what the row before it said. The pace of a rule (`debounce`, `throttle`) the server keeps.
+In a local page they do the same. A rule goes to the browser with the listener, and the browser applies it as the event happens. Many listeners have the same: a rule that has been said once is a number afterwards, which both sides count, so a table's row does not say again what the row before it said.
 
 **An event says what it was**: `event.key`, `event.x`, `event.ctrl` and so on. It is the same local and remote; `event.raw` is the browser's event only where the handler is in the browser.
 
-**Many events, one at a time.** Of `scroll`, `mousemove`, `wheel` and others that come faster than an answer, the program sends the first and then the newest, once the server is done with the one before. Clicks, keys, input and submits are never dropped.
+**What comes in runs goes in steps.** Of `scroll`, `mousemove`, `wheel` and others that come faster than an answer, the program sends the first and then the newest, once the server is done with the one before. Typing goes in the same way, and every 300 milliseconds at the most: the first key at once, the last for certain. Each such message has all that the field holds by then, so nothing is lost by it. Every field hears of its `input`, for its model, whether the page shows something of it or not, so this is most of what a page of forms says. Clicks, keys that a listener wants, `change` and submits go at once and all of them, and what waits goes before them: a handler of theirs finds in every field what the user had entered. That the browser has got a message it says along with its next event, or a second later. For 61 keys in seven seconds this is 49 messages in both directions instead of 183, and 4 KB instead of 10.
+
+A listener that wants it otherwise says so: `throttle(50.millis)` for a field whose answer has to be there sooner, `throttle(0.millis)` for one that is told as fast as the server answers. The pause of `debounce` is the page's, but for an island's (16.13): the field tells its `input` for the model anyway.
 
 **A component does not measure.** `getBoundingClientRect` has no answer on a server. The virtual lists are told what they need (16.8). An overlay is placed by the browser: where a component has it stay beside its anchor (`Watch.Anchor`), the server writes CSS anchor positioning (`anchor-name`, `position-anchor`, `position-try-fallbacks`), which all browsers have since January 2026 **(web)**. What needs the browser's own objects does not work in Remote:
 

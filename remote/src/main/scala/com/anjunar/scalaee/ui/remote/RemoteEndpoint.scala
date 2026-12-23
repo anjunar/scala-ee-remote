@@ -60,10 +60,12 @@ abstract class RemoteEndpoint(ui: RemoteUi) {
     parsed match {
       case RemoteEndpoint.Message(message) =>
         if (message.has("ping")) pong(session)
-        else if (message.has("seen")) page.foreach(_.seen(message.int("seen")))
         else if (message.has("open")) open(message, session)
         else if (message.has("leave")) page.foreach(_.end())
-        else if (message.has("n")) page.foreach(_.event(message.event))
+        else if (message.has("seen") || message.has("n")) page.foreach { page =>
+          if (message.has("seen")) page.seen(message.int("seen"))
+          if (message.has("n")) page.event(message.event)
+        }
         else refuse(session)
       case _ => refuse(session)
     }

@@ -306,6 +306,34 @@ test('a server that is new sets a field that the user has changed long before', 
   await expect(page.locator('#subject')).toHaveValue('From a template');
 });
 
+test('typing goes to the server in steps, and is there before whatever the user does next', async ({ page }) => {
+  await open(page);
+  await page.focus('#subject');
+  await settled(page);
+  const from = await page.evaluate(() => [remoteFixtures.told(0).length, remoteFixtures.heard(0).length]);
+  const messages = () => page.evaluate(([told, heard]) => [remoteFixtures.told(told), remoteFixtures.heard(heard)], from);
+  await page.keyboard.type('The engine weaves patterns as the loom', { delay: 40 });
+  await expect(page.locator('#echo')).toHaveText('THE ENGINE WEAVES PATTERNS AS THE LOOM');
+  // 38 keys in more than a second and a half, which took three messages each. The browser says what it has got along with the next event.
+  let [told, heard] = await messages();
+  expect(told.length).toBeLessThan(16);
+  expect(heard.length).toBeLessThan(14);
+  // The first key is shown at once.
+  expect(told[0]).toContain(',"T"]]');
+  await page.keyboard.type('!?');
+  await page.click('#send');
+  await expect(page.locator('#subject')).toHaveValue('');
+  expect((await page.evaluate(() => remoteFixtures.sent()))[0]).toMatch(/^The engine weaves patterns as the loom!\?\|/);
+  await page.focus('#keyed');
+  await page.keyboard.type('ab');
+  await page.waitForTimeout(400);
+  // No key is left out where a listener wants to hear of them.
+  expect((await page.evaluate(() => remoteFixtures.keys())).filter(key => key.startsWith('inner'))).toEqual(['inner a', 'inner b']);
+  await page.waitForTimeout(1200);
+  [told] = await messages();
+  expect(told.at(-1)).toMatch(/^{"seen":\d+}$/);
+});
+
 test('what is typed before the connection is there is not lost', async ({ page }) => {
   await page.goto('/remote?wait');
   await page.waitForFunction(() => window.remoteFixtures);

@@ -22,6 +22,8 @@
   a pause or with what the user does next, and it stays as it is when the server restarts.
 * **Of a long text** the browser tells what is new in it, and a long message in parts. `RemoteSettings.longestText` is the limit, 4 million characters.
   A page whose browser told more than the WebSocket's 64 KiB lost its connection again and again before.
+* **Typing goes to the server in steps**, every 300 milliseconds at the most, and before whatever the user does next. With the browser's receipts,
+  which come along with the next event, that is about a quarter of the messages. A listener's `throttle` says otherwise.
 * A field that the user had changed took nothing from a page that was made again until that had been told as many events.
 * `sample`, an application with a sign-in on a server of its own: `sbt sample/run`.
 * It replaces everything that 0.9.0 has, whose interface is another one. Not there yet: `scala-ee-remote-ember`,

@@ -65,7 +65,7 @@ class IslandSpec extends AsyncFunSuite {
       _     = assert(chart.properties.toMap == Map("points" -> "[1,2]", "columns" -> 3))
       _     = assert(chart.children.isEmpty)
       _     = assert(code() == Vector("/charts.js", "/charts.css"))
-      // The browser spares the page what comes too often, and only an island's.
+      // The browser spares the page what comes too often.
       _     = assert(chart.listeners == Vector("picked", Vector("moved", EventRule.Throttle, Vector.empty, "", 200)))
       _     = browser.event(chart, "picked", ""","data":"May"""")
       _     = browser.read()

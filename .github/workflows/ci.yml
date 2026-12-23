@@ -82,6 +82,8 @@ jobs:
         run: sbt --server -batch "browserTests/fastLinkJS; sample/sampleClasspath"
 
       - name: Playwright with its browsers
+        # Two minutes at most; a download that stands still would hold the run for hours.
+        timeout-minutes: 10
         working-directory: npm/browser-tests
         run: |
           npm install --no-audit --no-fund
