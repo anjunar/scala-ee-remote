@@ -7,8 +7,8 @@ lazy val counter = project
     name         := "counter",
     scalaVersion := "3.9.0",
     libraryDependencies ++= Seq(
-      "com.anjunar"   %% "scala-ee-remote"         % "0.9.0-SNAPSHOT",
-      "com.anjunar"   %% "scala-ee-remote-testkit" % "0.9.0-SNAPSHOT" % Test,
+      "com.anjunar"   %% "scala-ee-remote"         % "0.9.0",
+      "com.anjunar"   %% "scala-ee-remote-testkit" % "0.9.0" % Test,
       "org.scalameta" %% "munit"                   % "1.2.0"          % Test
     ),
     run / fork := true,

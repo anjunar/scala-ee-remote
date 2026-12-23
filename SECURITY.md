@@ -20,4 +20,4 @@ project has one maintainer, so an answer can take some days.
 
 | Version | Security fixes |
 |---|---|
-| `master` (0.9.0-SNAPSHOT) | yes; there is no release yet |
+| 0.9.x | yes |

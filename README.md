@@ -17,7 +17,7 @@ Scala 3. The family's entry on GitHub, with a link to every library: [anjunar/sc
 ## Adding it to a build
 
 ```scala
-libraryDependencies += "com.anjunar" %% "scala-ee-remote" % "0.9.0-SNAPSHOT"
+libraryDependencies += "com.anjunar" %% "scala-ee-remote" % "0.9.0"
 ```
 
 It brings Scala EE UI, Scala EE Servlet and Scala EE WebSocket. The browser's part is in its JAR, 33 KiB with gzip. It needs
@@ -79,7 +79,7 @@ With `scala-ee-remote-cdi` a page injects the application's services. They run w
 itself whether the user may do what it does:
 
 ```scala
-libraryDependencies += "com.anjunar" %% "scala-ee-remote-cdi" % "0.9.0-SNAPSHOT"
+libraryDependencies += "com.anjunar" %% "scala-ee-remote-cdi" % "0.9.0"
 
 Remote.install(info, RemoteSettings().setScopes(RemoteCdi(container)))(page => new Customers)
 
@@ -104,7 +104,7 @@ A user who works in a page stays signed in, and one who does nothing is signed o
 the document:
 
 ```scala
-libraryDependencies += "com.anjunar" %% "scala-ee-remote-ember" % "0.9.0-SNAPSHOT"
+libraryDependencies += "com.anjunar" %% "scala-ee-remote-ember" % "0.9.0"
 
 RemoteSettings().addIslands(EmberInput.code)
 
@@ -183,7 +183,7 @@ page running for as long as the component is there.
 `scala-ee-remote-testkit` uses a page as its user does, without a browser and in milliseconds:
 
 ```scala
-libraryDependencies += "com.anjunar" %% "scala-ee-remote-testkit" % "0.9.0-SNAPSHOT" % Test
+libraryDependencies += "com.anjunar" %% "scala-ee-remote-testkit" % "0.9.0" % Test
 
 val page = RemoteTestKit.open(new Counter)
 page.button("One more").click()
@@ -210,7 +210,7 @@ Scala EE UI knows the browser, so `dom.window.alert` compiles for the server too
 at once on a server. The plug-in finds both, before `test`, `package` and `run`:
 
 ```scala
-addSbtPlugin("com.anjunar" % "sbt-scala-ee-remote" % "0.9.0-SNAPSHOT")          // project/plugins.sbt
+addSbtPlugin("com.anjunar" % "sbt-scala-ee-remote" % "0.9.0")          // project/plugins.sbt
 
 lazy val server = project.enablePlugins(ScalaEeRemotePlugin)
 
@@ -250,7 +250,7 @@ An application with WebSocket endpoints of its own gives them to `setWebSockets`
 An application with a client of its own shows a remote page as a component. The module is for Scala.js:
 
 ```scala
-libraryDependencies += "com.anjunar" %% "scala-ee-remote-player" % "0.9.0-SNAPSHOT"
+libraryDependencies += "com.anjunar" %% "scala-ee-remote-player" % "0.9.0"
 
 remoteView("/_remote/office/start", "/office/customers")
 ```

@@ -21,7 +21,7 @@ change that departs from a decision says so and changes the document too.
 ## Building and testing
 
 [Building from source](README.md#building-from-source) in the README names the tools and the commands. The other
-members it builds on come from Maven Central, except Scala EE UI until its 1.3 is released.
+members it builds on come from Maven Central.
 
 The browser checks (`npm/browser-tests`) run in Chromium, Firefox and WebKit. Run them if your change touches the player,
 the connection or the document, and name them in the pull request.
