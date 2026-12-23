@@ -9,14 +9,14 @@ gets one ready-made program of 15 KB with gzip, the same for every application.
 Scala EE Remote is a member of the [Scala EE family](https://docs.anjunar.com/en/start/family), Jakarta EE's concepts in
 Scala 3. The family's entry on GitHub, with a link to every library: [anjunar/scala-ee](https://github.com/anjunar/scala-ee)
 
-**This branch is the earlier Remote, on today's Scala EE UI.** The code is that of `scala-ee-ui-remote` in Scala EE UI at the
-commit [`84badb7`](https://github.com/anjunar/scala-ee-ui/tree/84badb779de367e9b5b4308d99ec068d2c26de33), and has learned what
-Scala EE UI 1.2 says of events, sizes and history since. It is not published. `scala-ee-remote` 0.9.0 and `scala-ee-ui-remote`
-1.2.0 on Maven Central are the other design, the one that is on `master`.
+**0.10 is another design than 0.9, and not published yet.** Its code is the earlier `scala-ee-ui-remote` of Scala EE UI at the commit
+[`84badb7`](https://github.com/anjunar/scala-ee-ui/tree/84badb779de367e9b5b4308d99ec068d2c26de33), and has learned what Scala EE UI
+says of events, sizes and history since. `scala-ee-remote` 0.9.0 and `scala-ee-ui-remote` 1.2.0 on Maven Central are the design before
+it: an application of theirs does not run with this one unchanged, and what this one does not have is listed
+[below](#what-it-does-not-have).
 
-It builds with Scala EE UI as it will be in 1.3, at the commit that `build.sbt` names and sbt fetches from GitHub. Two small
-openings that it needs there are in no release yet. An application must not have `scala-ee-ui-remote` beside it: both have the
-same package and the same names of classes.
+It builds with Scala EE UI as it will be in 1.3, at the commit that `build.sbt` names and sbt fetches from GitHub. An application must
+not have `scala-ee-ui-remote` beside it: both have the same package and the same names of classes.
 
 ## A page
 
@@ -213,7 +213,7 @@ The design, with the reasons for it and what it costs, is in [docs/ARCHITECTURE.
 
 ## What it does not have
 
-The Remote on `master` has `scala-ee-remote-ember`, `remoteCheck`, `remoteView` and a plug-in, and this one does not.
+0.9.0 has `scala-ee-remote-ember`, `remoteView` and a plug-in for sbt with `remoteCheck`, and this one does not.
 
 ## Building from source
 
