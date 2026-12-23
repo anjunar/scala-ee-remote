@@ -11,7 +11,8 @@ many strangers read is better rendered or run in the browser, since every open p
 Scala EE Remote is a member of the [Scala EE family](https://docs.anjunar.com/en/start/family), Jakarta EE's concepts in
 Scala 3. The family's entry on GitHub, with a link to every library: [anjunar/scala-ee](https://github.com/anjunar/scala-ee)
 
-**It is not released yet.** What works and what does not is in [What there is](#what-there-is).
+**0.9 is a preview**: a later version may still change what an application calls. What works and what does not is in
+[What there is](#what-there-is).
 
 ## Adding it to a build
 
@@ -288,8 +289,6 @@ sbt "remoteTests/testServerClasspath; playerTests/fastLinkJS"      then in npm/b
 sbt publishAllLocal                                                then in npm/browser-tests: node template.mjs, node dev.mjs
 sbt remoteTests/testServerClasspath                                then load/run.ps1 work 1000 30, or in npm/browser-tests: node native.mjs
 ```
-
-It builds on Scala EE UI 1.3, which is not released either: its `publishLocal` comes before.
 
 ## Licence
 

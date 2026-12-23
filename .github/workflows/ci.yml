@@ -1,0 +1,99 @@
+# Continuous integration of the checks the README lists under "Building from source": the server's end, the plug-in and the
+# scans, and the Playwright suite in Chromium, Firefox and WebKit. The other members of the family come from Maven Central.
+name: CI
+
+on:
+  push:
+    # Branches only: a release's tag names a commit that its branch has checked already.
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch ends the older run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: checks (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: JDK 25
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Node.js 26
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+
+      - name: sbt launcher
+        uses: sbt/setup-sbt@v1
+        with:
+          sbt-runner-version: 2.1.2
+          disk-cache: false
+
+      - name: sbt's downloads
+        uses: ./.github/actions/sbt-downloads
+
+      - name: The server's end, over real sockets
+        run: sbt --server -batch remoteTests/testFull
+
+      - name: The plug-in's tests, and remoteCheck over the pages of the tests
+        if: ${{ !cancelled() }}
+        run: sbt --server -batch "sbtScalaEeRemote/testFull; remoteTests/remoteCheck"
+
+      - name: Reflection at run time, and the player's size
+        if: ${{ !cancelled() }}
+        run: sbt --server -batch "reflectionCheck; playerCheck"
+
+  browsers:
+    name: Chromium, Firefox, WebKit
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: JDK 25
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Node.js 26
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+
+      - name: sbt launcher
+        uses: sbt/setup-sbt@v1
+        with:
+          sbt-runner-version: 2.1.2
+          disk-cache: false
+
+      - name: sbt's downloads
+        uses: ./.github/actions/sbt-downloads
+
+      - name: The test server and the page around one
+        run: sbt --server -batch "remoteTests/testServerClasspath; playerTests/fastLinkJS"
+
+      - name: Playwright with its browsers
+        working-directory: npm/browser-tests
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium firefox webkit
+
+      - name: The Playwright suite
+        working-directory: npm/browser-tests
+        run: npx playwright test

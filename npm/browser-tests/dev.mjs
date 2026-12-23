@@ -21,7 +21,7 @@ change('Server.scala', '_ => new Counter', '_ => new Booking');
 // Its model is described by Scala EE Reflection, which the template has no use for.
 change('../../../../project/plugins.sbt', '// `sbt dev`', 'addSbtPlugin("com.anjunar" % "sbt-scala-ee-reflection" % "1.1.0")\n// `sbt dev`');
 change('../../../../build.sbt', 'ScalaEeRemotePlugin)', 'ScalaEeRemotePlugin, ScalaEeReflectionPlugin)');
-change('../../../../build.sbt', 'libraryDependencies ++= Seq(', 'libraryDependencies ++= Seq(\n      "com.anjunar" %% "scala-ee-ui-browser-forms" % "1.3.0-SNAPSHOT",');
+change('../../../../build.sbt', 'libraryDependencies ++= Seq(', 'libraryDependencies ++= Seq(\n      "com.anjunar" %% "scala-ee-ui-browser-forms" % "1.2.0",');
 rmSync(`${copy}/src/test`, { recursive: true });
 
 const port = 4195;

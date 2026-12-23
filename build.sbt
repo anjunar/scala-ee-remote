@@ -23,7 +23,8 @@
 //   npm/browser-tests  Playwright in Chromium, Firefox and WebKit; needs remoteTests/testServerClasspath and
 //                      playerTests/fastLinkJS
 //
-// Release: the version is in version.sbt; `publishAllLocal` publishes to the local Ivy repository. Nothing here publishes
+// Release: the version is in version.sbt; `publishAllLocal` publishes to the local Ivy repository, and `publishAllSigned`
+// stages signed for Maven Central, where scripts/publish-central.ps1 brings the bundle to. Nothing here publishes
 // anywhere else without the owner.
 
 import com.jsuereth.sbtpgp.PgpKeys.gpgCommand
@@ -278,6 +279,7 @@ lazy val root = project
     name := "scala-ee-remote-root",
     notPublished,
     addCommandAlias("publishAllLocal", publishedProjects.map(_ + "/publishLocal").mkString(";", ";", "")),
+    addCommandAlias("publishAllSigned", publishedProjects.map(_ + "/publishSigned").mkString(";", ";", "")),
     reflectionCheck := Def.uncached {
       val converter = fileConverter.value
       val jars      = (Compile / packageBin).all(ScopeFilter(inProjects(publishedProjects.filterNot(_ == "sbtScalaEeRemote").map(LocalProject(_))*))).value
