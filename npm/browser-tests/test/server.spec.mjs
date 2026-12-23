@@ -95,7 +95,11 @@ test('who signs out is signed out in every window, and nobody else is', async ({
 
 test('while the user does something the browser comes anew, and nothing is seen of it', async ({ page }) => {
   const sockets = [];
-  page.on('websocket', socket => { sockets.push(socket); });
+  let heard = 0;
+  page.on('websocket', socket => {
+    sockets.push(socket);
+    socket.on('framereceived', () => { heard += 1; });
+  });
   await page.clock.install();
   await signIn(page, 'ada');
   const before = await visit(page);
@@ -105,7 +109,14 @@ test('while the user does something the browser comes anew, and nothing is seen 
     new MutationObserver(() => states.push(document.documentElement.getAttribute('data-ui-remote')))
       .observe(document.documentElement, { attributes: true, attributeFilter: ['data-ui-remote'] });
   });
-  const wait = async minutes => { for (let i = 0; i < minutes * 3; i++) { await page.clock.runFor(20000); await visit(page); } };
+  // The browser asks every 20 seconds whether the server is there. That answers in time of its own, and not of the clock's.
+  const wait = async minutes => {
+    for (let i = 0; i < minutes * 3; i++) {
+      const before = heard;
+      await page.clock.runFor(20000);
+      await expect.poll(() => heard, { intervals: [5, 10, 20, 50] }).toBeGreaterThan(before);
+    }
+  };
   // Of one who does nothing the session may end.
   await wait(6);
   expect(sockets.length).toBe(1);
@@ -119,6 +130,53 @@ test('while the user does something the browser comes anew, and nothing is seen 
   await page.locator('[name=line]').press('e');
   await press(page, 'Note');
   await expect(page.locator('#notepad li')).toHaveText(['half a line']);
+});
+
+const file = (name, text, mimeType = 'text/csv') => ({ name, mimeType, buffer: Buffer.from(text) });
+const upload = page => page.locator('input[type=file]');
+
+test('a file goes to the user and comes from there, while the page stays as it is', async ({ page }) => {
+  await signIn(page, 'ada');
+  const before = await visit(page);
+  await upload(page).setInputFiles(file('more – ä.csv', 'Käthe;kaethe@example.org\nEmmy;emmy@example.org'));
+  await expect(page.locator('#customers')).toContainText('Käthe');
+  await expect(upload(page)).toHaveValue('');
+  // The same one once more.
+  await upload(page).setInputFiles(file('more – ä.csv', 'Hedy'));
+  await expect(page.locator('#customers')).toContainText('Hedy');
+
+  const [download] = await Promise.all([page.waitForEvent('download'), press(page, 'Export')]);
+  expect(download.suggestedFilename()).toBe('customers.csv');
+  expect(await readFile(await download.path(), 'utf8')).toContain('Käthe;kaethe@example.org\n');
+  expect(await visit(page)).toBe(before);
+  await expect(page.locator('html')).toHaveAttribute('data-ui-remote', 'connected');
+});
+
+test('a file that does not come is told', async ({ page }) => {
+  await signIn(page, 'ada');
+  await upload(page).setInputFiles(file('picture.png', '...', 'image/png'));
+  await expect(page.locator('#upload')).toHaveText('picture.png is no CSV file.');
+  await upload(page).setInputFiles(file('much.csv', 'x'.repeat(3_000_000)));
+  await expect(page.locator('#upload')).toHaveText('much.csv is too large.');
+  await page.route('**/files/*', route => route.abort());
+  await upload(page).setInputFiles(file('on its – way.csv', 'Nobody'));
+  await expect(page.locator('#upload')).toHaveText('on its – way.csv has not come.');
+  await page.unroute('**/files/*');
+  await upload(page).setInputFiles(file('new.csv', 'Lise'));
+  await expect(page.locator('#customers')).toContainText('Lise');
+  await expect(page.locator('#upload')).toHaveText('');
+});
+
+test('a file that is chosen before the page is connected is sent then', async ({ page }) => {
+  await signIn(page, 'ada');
+  let release;
+  const chosen = new Promise(resolve => { release = resolve; });
+  await page.route('**/*.js', async route => { await chosen; await route.continue(); });
+  await page.reload({ waitUntil: 'commit' });
+  await upload(page).setInputFiles(file('early.csv', 'Rosalind'));
+  release();
+  await connected(page);
+  await expect(page.locator('#customers')).toContainText('Rosalind');
 });
 
 test('a browser that the server knows no more shows what the server answers now', async ({ page }) => {

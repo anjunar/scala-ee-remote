@@ -32,6 +32,11 @@ final class TestElement private[testkit] (page: TestPage, private[testkit] val n
   /** Chooses the option of a `select` that reads like this or has this value. */
   def choose(option: String): Unit = page.choose(node, option)
 
+  /** Chooses these files in a field of `FileUpload`. They have reached the server when this returns; what the page does with them is
+    * waited for.
+    */
+  def attach(files: TestFile*): Unit = page.attach(node, files)
+
   /** Presses a key, by its name in `KeyboardEvent.key`. What the browser would type or move by it is not done, but `Enter` in a
     * field sends its form.
     */
@@ -45,4 +50,14 @@ final class TestElement private[testkit] (page: TestPage, private[testkit] val n
   private def shown: Mirror.Element = { page.look(); node }
 
   override def toString: String = s"<$tag${node.attributes.map((name, value) => s""" $name="$value"""").mkString}>"
+}
+
+/** A file that a user has, or gets from a page. */
+final class TestFile(val name: String, val contentType: String, val content: Array[Byte]) {
+  def text: String              = new String(content, java.nio.charset.StandardCharsets.UTF_8)
+  override def toString: String = s"$name ($contentType, ${content.length} bytes)"
+}
+
+object TestFile {
+  def apply(name: String, contentType: String, text: String): TestFile = new TestFile(name, contentType, text.getBytes(java.nio.charset.StandardCharsets.UTF_8))
 }

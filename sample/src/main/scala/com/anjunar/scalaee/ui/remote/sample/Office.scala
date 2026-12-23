@@ -21,11 +21,13 @@ import com.anjunar.scalaee.ui.html.Paragraph.paragraph
 import com.anjunar.scalaee.ui.html.TextComponent.text
 import com.anjunar.scalaee.ui.html.Ul.ul
 import com.anjunar.scalaee.ui.html.{DocumentHead, ElementComponent, HeadEntry, Html}
-import com.anjunar.scalaee.ui.remote.RemoteClient
+import com.anjunar.scalaee.ui.remote.FileUpload.{accept, fileUpload, maxSize}
+import com.anjunar.scalaee.ui.remote.{RemoteClient, RemoteFiles, UploadProblem}
 import com.anjunar.scalaee.ui.router.RouterLink.routerLink
 import com.anjunar.scalaee.ui.router.{At, Page, PageContract, Router}
 import com.anjunar.scalaee.ui.statement.foreach
 
+import java.nio.charset.StandardCharsets.UTF_8
 import scala.concurrent.duration.DurationInt
 import scala.concurrent.{ExecutionContext, Future}
 
@@ -83,9 +85,33 @@ final class Office(url: String, environment: UiEnvironment) extends Html {
 
   private object Content extends OfficePages {
     def customers: Page = section("Customers") {
+      val customers = inject[Customers]
+      val shown     = ListProperty(customers.all*)
       ul {
         id = "customers"
-        inject[Customers].all.foreach(known => li { routerLink(OfficePages(_.customer(known.id))) { text(known.name) {} } })
+        foreach(shown)(known => li { routerLink(OfficePages(_.customer(known.id))) { text(known.name) {} } })
+      }
+      // Files go by HTTP. What is written is written in the browser's request for it, and not in the page.
+      press("Export") {
+        val all = customers.all
+        RemoteFiles.download("customers.csv", "text/csv; charset=utf-8")(out => all.foreach(known => out.write(s"${known.name};${known.mail}\n".getBytes(UTF_8))))
+      }
+      val upload = fileUpload { file =>
+        new String(file.bytes, UTF_8).linesIterator.map(_.split(';')).filter(_.head.nonEmpty)
+          .foreach(line => customers.save(Customer(0, line.head, line.lift(1).getOrElse(""))))
+        shown.setAll(customers.all)
+      } {
+        accept(".csv", "text/csv")
+        maxSize(100_000)
+      }
+      paragraph {
+        id = "upload"
+        text(upload.problem.map {
+          case Some(UploadProblem.TooLarge(name, _))  => s"$name is too large."
+          case Some(UploadProblem.NotAccepted(name)) => s"$name is no CSV file."
+          case Some(UploadProblem.Interrupted(name)) => s"$name has not come."
+          case None                                  => ""
+        }) {}
       }
     }
 

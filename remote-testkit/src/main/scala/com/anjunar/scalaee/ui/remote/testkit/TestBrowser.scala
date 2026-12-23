@@ -1,7 +1,7 @@
 package com.anjunar.scalaee.ui.remote.testkit
 
 import java.net.http.{HttpClient, HttpRequest, HttpResponse, WebSocket, WebSocketHandshakeException}
-import java.net.{URI, URLEncoder}
+import java.net.{URI, URLDecoder, URLEncoder}
 import java.nio.charset.StandardCharsets.UTF_8
 import java.util.concurrent.{CompletionException, CompletionStage}
 import scala.annotation.tailrec
@@ -39,8 +39,7 @@ final class TestBrowser(address: String) {
   }
 
   @tailrec private def send(path: String, form: Option[String], redirects: Int = 0): TestAnswer = {
-    val request = HttpRequest.newBuilder(URI.create(origin + path))
-    if (cookies.nonEmpty) request.header("Cookie", written(cookies))
+    val request = asked(path)
     form.foreach(text => request.header("Content-Type", "application/x-www-form-urlencoded").header("Origin", origin).POST(HttpRequest.BodyPublishers.ofString(text)))
     val response = client.send(request.build(), HttpResponse.BodyHandlers.ofString())
     response.headers.allValues("Set-Cookie").forEach(keep)
@@ -49,6 +48,11 @@ final class TestBrowser(address: String) {
       val to = response.uri.resolve(next.get)
       send(to.getRawPath + Option(to.getRawQuery).fold("")("?" + _), None, redirects + 1)
     } else new TestAnswer(response.statusCode, path, response.headers.map.asScala.map((name, values) => name.toLowerCase -> values.asScala.mkString(", ")).toMap, response.body)
+  }
+
+  private def asked(path: String): HttpRequest.Builder = {
+    val request = HttpRequest.newBuilder(URI.create(origin + path))
+    if (cookies.isEmpty) request else request.header("Cookie", written(cookies))
   }
 
   private def keep(cookie: String): Unit = {
@@ -61,6 +65,23 @@ final class TestBrowser(address: String) {
   private final class Server(socket: String) extends TestPage.Server {
     def cookies: String            = written(TestBrowser.this.cookies.filter(_._1.startsWith("ui-crawl-")))
     def keep(cookie: String): Unit = TestBrowser.this.keep(cookie)
+
+    def load(address: String): TestFile = {
+      val response    = client.send(asked(address).build(), HttpResponse.BodyHandlers.ofByteArray())
+      val disposition = response.headers.firstValue("Content-Disposition").orElse("")
+      if (response.statusCode != 200 || !disposition.startsWith("attachment")) throw new AssertionError(s"The server answers ${response.statusCode} to a file of the page's.")
+      val name = TestBrowser.FileName.findFirstMatchIn(disposition).fold("")(found => URLDecoder.decode(found.group(1).replace("+", "%2B"), UTF_8))
+      new TestFile(name, response.headers.firstValue("Content-Type").orElse(""), response.body)
+    }
+
+    def upload(address: String, file: TestFile): Unit = {
+      val request = asked(address).header("Content-Type", file.contentType).header("Origin", origin)
+        .header("X-File-Name", URLEncoder.encode(file.name, UTF_8).replace("+", "%20")).header("X-File-Size", file.content.length.toString)
+        .POST(HttpRequest.BodyPublishers.ofByteArray(file.content))
+      // What the server refuses the page says itself.
+      val status = client.send(request.build(), HttpResponse.BodyHandlers.ofString()).statusCode
+      if (status == 404) throw new AssertionError(s"The server has no address for the file $file.")
+    }
 
     def connect(received: String => Unit, ended: Int => Unit): TestPage.Wire = {
       val listener = new WebSocket.Listener {
@@ -97,7 +118,8 @@ final class TestBrowser(address: String) {
 }
 
 private object TestBrowser {
-  private val Socket = """data-socket="([^"]+)"""".r
+  private val Socket   = """data-socket="([^"]+)"""".r
+  private val FileName = """filename\*=UTF-8''([^;]+)""".r
 
   /** The connection is gone without a word. */
   private final val Lost = 1006

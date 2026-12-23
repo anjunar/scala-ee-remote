@@ -34,6 +34,7 @@ final class TestPage private[testkit] (server: TestPage.Server, opened: String) 
   private var entry                  = 0
   private var focused: Element | Null = null
   private var valueBefore: Any       = null
+  private val files                  = mutable.ArrayBuffer.empty[TestFile]
 
   // The protocol: the page's token, the last message, the last event and the last one that is done, and those that are not.
   private var token  = ""
@@ -78,6 +79,14 @@ final class TestPage private[testkit] (server: TestPage.Server, opened: String) 
   def field(label: String): TestElement = theOne(s"field '$label'") { element =>
     isControl(element) && (isNamed(element, label) || element.attribute("placeholder") == label || element.attribute("name") == label ||
       labelsOf(element).exists(textOf(_) == label))
+  }
+
+  /** The files that the page has given to its user since the last call, as the browser has saved them. */
+  def takeFiles(): Seq[TestFile] = {
+    look()
+    val taken = files.toVector
+    files.clear()
+    taken
   }
 
   /** Whether the page has ended for good: the user is signed out, or somebody else has signed in. A browser loads the document
@@ -194,6 +203,14 @@ final class TestPage private[testkit] (server: TestPage.Server, opened: String) 
     valueBefore = field.properties("value")
     changed(field)
     val _ = happen(field, "change")
+  }
+
+  private[testkit] def attach(field: Element, files: Seq[TestFile]): Unit = {
+    act(require(field, "give a file to"))
+    val address = field.attributes.getOrElse("data-ui-upload", throw new AssertionError(s"Nobody can give a file to ${name(field)}: it is no FileUpload."))
+    if (files.size > 1 && !field.attributes.contains("multiple")) throw new AssertionError(s"${name(field)} takes one file at a time.")
+    files.foreach(server.upload(address, _))
+    look()
   }
 
   private[testkit] def press(element: Element, key: String, shift: Boolean, ctrl: Boolean, alt: Boolean): Unit = act {
@@ -435,6 +452,7 @@ final class TestPage private[testkit] (server: TestPage.Server, opened: String) 
         else { entries = entries.updated(entry, url); go(entry) }
       case "f" => focusOn(mirror.node(command(1).asInstanceOf[Number].intValue).asInstanceOf[Element])
       case "c" => server.keep(command(1).toString)
+      case "d" => files += server.load(url)
       case _   => ()
     }
   }
@@ -495,6 +513,10 @@ object TestPage {
     def connect(received: String => Unit, ended: Int => Unit): Wire
     def cookies: String
     def keep(cookie: String): Unit
+
+    /** The way of files, beside the connection. */
+    def load(address: String): TestFile
+    def upload(address: String, file: TestFile): Unit
   }
 
   /** The code of a page that is over for good. */

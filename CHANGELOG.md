@@ -4,7 +4,7 @@
 
 * **The earlier Remote is back as the base**: the code of `scala-ee-ui-remote` from Scala EE UI's repository as it was at
   `84badb7`, with its tests and its architecture. The first answer of a page is HTML with everything on it, and the
-  browser's program, 9 KB with gzip instead of 33, takes that markup over node by node.
+  browser's program, 10 KB with gzip instead of 33, takes that markup over node by node.
 * **It stands on today's Scala EE UI**: a handler says with an `EventRule` what it wants and what the browser does at once, a list
   and an element ask for sizes with a `Watch`, the router has its `PageHistory`. The islands of Scala EE UI 1.2 are untouched there.
 * **Sessions and signing out**: with `RemoteHandshake` at the endpoint a page knows the HTTP session and the user, `RemoteCaller`. It
@@ -13,9 +13,11 @@
 * **`scala-ee-remote-cdi`**: `inject[T]` in a page, with a request context as long as the page and the context of the browser's session.
   `RemoteSettings.withScope` is the seam for it, and for other containers.
 * **`scala-ee-remote-testkit`**: a page in a test, used as its user does it, with a server or without one.
+* **Files**: `RemoteFiles.download` gives one to the browser from a handler, the field `fileUpload` takes them from the user, with their
+  progress. Both go by HTTP, through the servlet `RemoteFiles` below the path of `RemoteSettings.withFiles`.
 * `sample`, an application with a sign-in on a server of its own: `sbt sample/run`.
 * It replaces everything that 0.9.0 has, whose interface is another one. Not there yet: islands, `scala-ee-remote-ember`,
-  files, dragging, the form states that the browser keeps encrypted, `remoteView` and
+  dragging, the form states that the browser keeps encrypted, `remoteView` and
   the plug-in.
 * It is not published. It builds with Scala EE UI as it will be in 1.3, at the commit that `build.sbt` names, not with 1.2.0, and
   must not be on one class path with `scala-ee-ui-remote`.

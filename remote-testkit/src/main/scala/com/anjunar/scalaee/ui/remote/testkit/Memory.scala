@@ -18,6 +18,10 @@ private[testkit] final class Memory(ui: RemoteUi, who: Any) extends TestPage.Ser
     lists(name) = value.drop(1)
   }
 
+  def load(address: String): TestFile               = noFiles()
+  def upload(address: String, file: TestFile): Unit = noFiles()
+  private def noFiles(): Nothing                    = throw new AssertionError("Files go by HTTP: use a TestBrowser, with the application on a server.")
+
   def connect(received: String => Unit, ended: Int => Unit): TestPage.Wire = {
     val session  = new MemorySession(received, ended)
     val endpoint = new RemoteEndpoint(ui) { override protected def caller(session: Session): Any = who }

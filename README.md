@@ -4,7 +4,7 @@ Pages of [Scala EE UI](https://github.com/anjunar/scala-ee-ui) that live on the 
 fast and readable without JavaScript. Then the browser connects over a WebSocket and takes over the markup that is there, and
 from then on it shows the page and tells what its user does. A handler runs on the server, next to the database. The
 application is one JVM project: it compiles nothing to JavaScript and has no REST interface for its own pages. The browser
-gets one ready-made program of 9 KB with gzip, the same for every application.
+gets one ready-made program of 10 KB with gzip, the same for every application.
 
 Scala EE Remote is a member of the [Scala EE family](https://docs.anjunar.com/en/start/family), Jakarta EE's concepts in
 Scala 3. The family's entry on GitHub, with a link to every library: [anjunar/scala-ee](https://github.com/anjunar/scala-ee)
@@ -96,6 +96,28 @@ class UiEndpoint(pages: Pages) extends RemoteEndpoint(pages.ui)
 [sample](sample/src/main/scala/com/anjunar/scalaee/ui/remote/sample): `sbt sample/run`, then http://127.0.0.1:8080, with any name
 to sign in.
 
+## Files
+
+A file goes by HTTP beside the page's connection. The servlet for it stands below the path that the settings name:
+
+```scala
+val ui    = new RemoteUi(page, RemoteSettings.default.withFiles("/files"))
+val files = new RemoteFiles(ui)
+info.addServlet(Servlets.servlet("files", files).addMapping(files.mapping))
+```
+
+A handler gives one to the browser, and a field takes them from the user:
+
+```scala
+onClick(_ => RemoteFiles.download("customers.csv", "text/csv; charset=utf-8")(out => customers.writeCsv(out)))
+
+val upload = fileUpload(file => customers.read(file.inputStream)) { accept(".csv", "text/csv"); maxSize(2 * 1024 * 1024) }
+text(upload.progress.map(_.fold("")(file => s"${file.name}: ${file.received * 100 / file.size} %"))) {}
+```
+
+`upload.problem` says why a file has not come. A file may have 10 MB if `maxSize` says nothing else, and no more than the deployment's
+`maxEntitySize` lets through.
+
 ## Testing a page
 
 `scala-ee-remote-testkit` uses a page as its user does, without a browser and without waiting times:
@@ -110,14 +132,15 @@ page.await(page.title == "Customers")
 ```
 
 A second window is `browser.open` again, another user another `TestBrowser`. `page.lose()` and `comeBack()` break the connection,
-`remake()` is a restart of the server. `TestPage(ui, "/new")` does without a server. The sample's
+`remake()` is a restart of the server. `field.attach(TestFile("new.csv", "text/csv", "..."))` chooses a file, and `page.takeFiles()`
+has those that the page gave. `TestPage(ui, "/new")` does without a server. The sample's
 [tests](sample/src/test/scala/com/anjunar/scalaee/ui/remote/sample/OfficeSpec.scala) show it all.
 
 The design, with the reasons for it and what it costs, is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## What it does not have
 
-The Remote on `master` has these, and this one does not: islands, files up and down, dragging and windows that move, form states that the browser keeps encrypted over a reload, and `remoteCheck`.
+The Remote on `master` has these, and this one does not: islands, dragging and windows that move, form states that the browser keeps encrypted over a reload, and `remoteCheck`.
 
 ## Building from source
 

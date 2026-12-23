@@ -1,6 +1,7 @@
 package com.anjunar.scalaee.ui.remote
 
 import com.anjunar.scalaee.property.Subscription
+import com.anjunar.scalaee.servlet.http.HttpSession
 import com.anjunar.scalaee.ui.browser.{
   AsyncRenderContext,
   Engine,
@@ -9,6 +10,7 @@ import com.anjunar.scalaee.ui.browser.{
   PageCookies,
   PageHistory,
   RenderRoot,
+  RenderTree,
   UiEvent
 }
 import com.anjunar.scalaee.ui.component.{AbstractComponent, HostNode, Runtime}
@@ -52,7 +54,7 @@ private[remote] final class RemotePage(
   private val environment = visit.environment
   private val dispatcher  = environment.dispatcher
   private val tree        = new RemoteTree(() => wake(), task => dispatcher.execute { () => if (!isEnded) environment.run("frame")(task()) })
-  private val root        = new RemoteRoot(tree, visit.url, cookies)
+  private val root        = new RemoteRoot(tree, visit.url, cookies, this)
 
   private var component: AbstractComponent | Null  = null
   private var connection: RemoteConnection | Null = null
@@ -70,6 +72,21 @@ private[remote] final class RemotePage(
   private var told = 0
 
   @volatile private var heard = System.nanoTime()
+
+  /** Whether a request of this session may ask for something of the page's: a page without a session has nothing but the secrecy of
+    * its addresses.
+    */
+  def isFor(session: Option[HttpSession]): Boolean = !isGone(caller) && (caller match {
+    case RemoteCaller(Some(own), _) => session.contains(own)
+    case _                          => true
+  })
+
+  def share(what: Any): (String, Subscription) = ui.share(this, what)
+
+  /** The browser loads what is at `address`, and saves it. */
+  def load(address: String): Unit = tree.load(address)
+
+  def failed(error: Throwable, where: String): Unit = environment.errors.handle(error, where)
 
   /** How many of the browser's nodes the page knows, for the tests. */
   private[remote] def shownNodes: Int = dispatcher.turn(tree.size)
@@ -297,7 +314,13 @@ private[remote] final class RemotePage(
   }
 }
 
-private object RemotePage {
+private[remote] object RemotePage {
+
+  /** The page that `component` is on, if a browser shows it from this server: not in a first answer. */
+  def of(component: AbstractComponent): Option[RemotePage] = RenderTree.root(component) match {
+    case root: RemoteRoot => Option(root.page).map(_.nn)
+    case _                => None
+  }
 
   /** Whether the session has ended that a page belongs to. */
   def isGone(caller: Any): Boolean = caller match {
@@ -395,7 +418,7 @@ private[remote] final class RemoteUiEvent(told: BrowserEvent, target: RemoteElem
 }
 
 /** The place of a living page's root (16.2), and what the router and the lists ask of its browser (16.5). */
-private[remote] final class RemoteRoot(tree: RemoteTree, initialUrl: String, initialCookies: String) extends AbstractComponent with RenderRoot {
+private[remote] final class RemoteRoot(tree: RemoteTree, initialUrl: String, initialCookies: String, val page: RemotePage | Null = null) extends AbstractComponent with RenderRoot {
   var asyncContext: Option[AsyncRenderContext] = None
 
   private var url       = initialUrl

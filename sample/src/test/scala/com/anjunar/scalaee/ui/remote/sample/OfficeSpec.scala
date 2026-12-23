@@ -1,6 +1,6 @@
 package com.anjunar.scalaee.ui.remote.sample
 
-import com.anjunar.scalaee.ui.remote.testkit.{TestBrowser, TestPage}
+import com.anjunar.scalaee.ui.remote.testkit.{TestBrowser, TestFile, TestPage}
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.funsuite.AnyFunSuite
 
@@ -121,6 +121,46 @@ class OfficeSpec extends AnyFunSuite with BeforeAndAfterAll {
     page.button("Save").click()
     page.await(page.title == "Customers")
     assert(server.bean[Customers].all.exists(_.name == "Mary"))
+    page.close()
+  }
+
+  test("a file goes from the page to its user, by the name that it has, and to nobody else") {
+    val browser = signedIn("ada")
+    val page    = browser.open("/")
+    page.button("Export").click()
+    val file = page.takeFiles().head
+    assert(file.name == "customers.csv" && file.contentType.startsWith("text/csv"))
+    assert(file.text.contains("Ada;ada@example.org\n"))
+    assert(page.takeFiles().isEmpty)
+    page.close()
+  }
+
+  test("a file of the user's comes to the page, unless it is too large or of another kind") {
+    val page  = signedIn("ada").open("/")
+    val field = page.one("input[type=file]")
+    field.attach(TestFile("../more/new ones.csv", "text/csv", "Katherine;kj@example.org\nDorothy"))
+    page.await(page.one("#customers").text.contains("Dorothy"))
+    assert(server.bean[Customers].all.exists(known => known.name == "Katherine" && known.mail == "kj@example.org"))
+    field.attach(TestFile("a picture.png", "image/png", "..."))
+    page.await(page.one("#upload").text == "a picture.png is no CSV file.")
+    field.attach(new TestFile("much.csv", "text/csv", new Array[Byte](200_000)))
+    page.await(page.one("#upload").text == "much.csv is too large.")
+    field.attach(TestFile("little.csv", "", "Mary Ann"))
+    page.await(page.one("#customers").text.contains("Mary Ann"))
+    assert(page.one("#upload").text.isEmpty)
+    page.close()
+  }
+
+  test("a file's address answers its user alone, and no longer than the page lives") {
+    val browser = signedIn("ada")
+    val page    = browser.open("/")
+    val address = page.one("input[type=file]").attribute("data-ui-upload").get
+    def send(by: TestBrowser): Int = by.post(address).status
+    assert(send(browser) == 400) // a form is no file
+    assert(send(signedIn("ada")) == 404)
+    page.link("New customer").click()
+    page.await(page.title == "New customer")
+    assert(send(browser) == 404)
     page.close()
   }
 

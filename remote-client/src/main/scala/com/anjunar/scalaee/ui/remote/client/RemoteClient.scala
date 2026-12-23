@@ -80,14 +80,15 @@ final class RemoteClient(
   // is one event.
   private val watches = new Native.Map[Int, Looking]
   private val news    = new Native.Map[Int, js.Array[Double]]
+  // Those of a size that is not told yet. The browser tells of it at the end of a frame, after the scrolling that the same
+  // rows have caused: a page that hears of that first would let go of a row whose height it never gets to know.
+  private val unseen  = new Native.Set[Looking]
   private val sizes   = new dom.ResizeObserver((entries, _) => {
     each(entries) { entry =>
       each(watching(entry.target)) { looking =>
         if (looking.kind != Watch.Visible) {
           if (looking.kind == Watch.Viewport) stay(looking)
-          val element = looking.nodes(0)
-          val shown   = element.getBoundingClientRect()
-          report(looking, js.Array(exact(shown.width), exact(shown.height), element.clientWidth, element.clientHeight))
+          measure(looking)
         }
       }
     }
@@ -104,6 +105,8 @@ final class RemoteClient(
     },
     new dom.IntersectionObserverInit {}
   )
+
+  private val uploads = new Uploads
 
   // Where Back or Forward led to: the scroll position to restore once event `backAt` is done.
   private var backAt = 0
@@ -205,7 +208,7 @@ final class RemoteClient(
             losses += 1
             window.setTimeout(() => come(), pause)
           }
-        }
+        } else if (ways == mine) ways = way // The new one has not come about: the next tick tries again.
     )
     next
   }
@@ -224,7 +227,7 @@ final class RemoteClient(
       if (silence > 2) pipe.close()
       else {
         write(js.Dynamic.literal(ping = 1))
-        if (isUsed && renewEvery > 0 && window.performance.now() - reachedAt >= renewEvery) { val _ = reach() }
+        if (isUsed && renewEvery > 0 && ways == way && window.performance.now() - reachedAt >= renewEvery) { val _ = reach() }
       }
     }
 
@@ -264,6 +267,8 @@ final class RemoteClient(
       if (isDefined(message.token)) {
         welcome()
         repeatEdits()
+        // Files that were chosen before the page was there to take them.
+        each(controls())(control => if (isFile(control)) uploads.take(control))
         // Where the lists of an earlier page are, or those of the server's first answer.
         nodes.forEach((node, _) => tellPlace(node))
       }
@@ -341,6 +346,7 @@ final class RemoteClient(
     sizes.disconnect()
     sights.disconnect()
     watches.clear()
+    unseen.clear()
     news.clear()
     atWindow.clear()
     rules.length = 0
@@ -453,7 +459,7 @@ final class RemoteClient(
       if (isControl(element)) {
         val control = element.asInstanceOf[js.Dynamic]
         if (isTick(element)) { if (!has(properties, "checked")) control.checked = control.defaultChecked }
-        else if (!has(properties, "value") && element.nodeName != "SELECT") control.value = control.defaultValue
+        else if (!has(properties, "value") && element.nodeName != "SELECT" && !isFile(element)) control.value = control.defaultValue
         of(element).edited = false
       }
       listen(element, part(5))
@@ -513,6 +519,13 @@ final class RemoteClient(
       if (target != null) target.scrollIntoView()
       else if (id == "") window.scrollTo(0, 0)
     } else if (kind == "c") document.cookie = operation(1).asInstanceOf[String]
+    else if (kind == "d") {
+      // The server says that it is to be saved; one that it cannot give is a failed download, and no other page.
+      val link = document.createElement("a").asInstanceOf[dom.HTMLAnchorElement]
+      link.href = operation(1).asInstanceOf[String]
+      link.asInstanceOf[js.Dynamic].download = ""
+      link.click()
+    }
     else if (kind == "w") {
       val number = operation(1).asInstanceOf[Int]
       if (watches.has(number)) endWatch(known(watches.get(number)))
@@ -524,7 +537,11 @@ final class RemoteClient(
         each(looking.nodes) { node =>
           of(node).watching = watching(node).concat(js.Array(looking))
           // One that is looked at already is told once more.
-          if (looking.kind == Watch.Visible) sights.observe(node) else if (looking.kind != Watch.Columns) sizes.observe(node)
+          if (looking.kind == Watch.Visible) sights.observe(node)
+          else if (looking.kind != Watch.Columns) {
+            sizes.observe(node)
+            unseen.add(looking)
+          }
         }
         alignHeader(looking)
       }
@@ -686,6 +703,8 @@ final class RemoteClient(
     element.nodeName == "INPUT" && (kind == "checkbox" || kind == "radio")
   }
 
+  private def isFile(element: dom.Element): Boolean = strictEquals(element.asInstanceOf[js.Dynamic].`type`, "file")
+
   private def valueOf(element: dom.Element): js.Any = {
     val control = element.asInstanceOf[js.Dynamic]
     if (isTick(element)) control.checked else control.value
@@ -731,6 +750,8 @@ final class RemoteClient(
 
   private def noteTyped(target: dom.EventTarget): Unit =
     target match {
+      // A file is no value that the page could be told, or that could be given to another field.
+      case element: dom.Element if isFile(element)    => uploads.take(element)
       case element: dom.Element if isControl(element) =>
         typed.add(element)
         of(element).edited = true
@@ -889,6 +910,7 @@ final class RemoteClient(
 
   private def endWatch(looking: Looking): Unit = {
     watches.delete(looking.number)
+    unseen.delete(looking)
     news.delete(looking.number)
     each(looking.nodes) { node =>
       val others = watching(node).asInstanceOf[js.Dynamic].filter(((other: Looking) => other ne looking): js.Function1[Looking, Boolean]).asInstanceOf[js.Array[Looking]]
@@ -898,6 +920,13 @@ final class RemoteClient(
         sights.unobserve(node)
       }
     }
+  }
+
+  private def measure(looking: Looking): Unit = {
+    val element = looking.nodes(0)
+    val shown   = element.getBoundingClientRect()
+    unseen.delete(looking)
+    report(looking, js.Array(exact(shown.width), exact(shown.height), element.clientWidth, element.clientHeight))
   }
 
   private def report(looking: Looking, found: js.Array[Double]): Unit = {
@@ -946,7 +975,7 @@ final class RemoteClient(
   private def topIn(looking: Looking, row: dom.Element): Double =
     row.getBoundingClientRect().top - looking.nodes(1).getBoundingClientRect().top
 
-  private def exact(length: Double): Double = Math.round(length * 100).toDouble / 100
+  private def exact(length: Double): Double = js.Math.round(length * 100) / 100
 
   private def details(event: dom.Event): Event = {
     val source  = event.asInstanceOf[js.Dynamic]
@@ -992,6 +1021,7 @@ final class RemoteClient(
       }
       typed.clear()
       if (values.length > 0) event.values = values
+      unseen.forEach(looking => if (looking.nodes(0).getClientRects().length > 0) measure(looking))
       if (news.size > 0) {
         val found = js.Array[js.Any]()
         news.forEach((numbers, number) => found.push(js.Array[js.Any](number).concat(numbers.asInstanceOf[js.Array[js.Any]])))

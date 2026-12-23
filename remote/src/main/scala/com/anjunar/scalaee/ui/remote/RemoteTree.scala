@@ -58,6 +58,8 @@ private[remote] final class RemoteTree(wake: () => Unit, private[remote] val aft
 
   def setCookie(text: String): Unit = command { out => out.raw("[\"c\",").string(text).raw(']'); true }
 
+  def load(address: String): Unit = command { out => out.raw("[\"d\",").string(address).raw(']'); true }
+
   def pushUrl(url: String): Unit    = command { out => out.raw("[\"u\",").string(url).raw(']'); true }
   def replaceUrl(url: String): Unit = command { out => out.raw("[\"r\",").string(url).raw(']'); true }
   def leaveFor(url: String): Unit   = command { out => out.raw("[\"b\",").string(url).raw(']'); true }

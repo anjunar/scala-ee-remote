@@ -19,7 +19,9 @@ final class RemoteSettings private (
     /** The environment of a new page at the URL it is asked for: its error handler, its language and catalogues. */
     val environment: String => UiEnvironment,
     /** What surrounds a new page, at the URL it is asked for and from the connection over which. */
-    val scope: (String, Session) => RemoteScope
+    val scope: (String, Session) => RemoteScope,
+    /** The path of the deployment's servlet `RemoteFiles`, or `""` where the pages have no files. */
+    val files: String
 ) {
   def withKeepFor(value: FiniteDuration): RemoteSettings = copy(keepFor = value)
   def withMaxPages(value: Int): RemoteSettings           = copy(maxPages = value)
@@ -31,17 +33,21 @@ final class RemoteSettings private (
   /** `make` answers what surrounds everything that a new page does, such as the contexts of CDI. */
   def withScope(make: (String, Session) => RemoteScope): RemoteSettings = copy(scope = make)
 
+  /** The pages have files, by the servlet `RemoteFiles` that the deployment has below `path`, such as `"/files"`. */
+  def withFiles(path: String): RemoteSettings = copy(files = path.stripSuffix("/"))
+
   private def copy(
       keepFor: FiniteDuration = keepFor,
       maxPages: Int = maxPages,
       loadFor: FiniteDuration = loadFor,
       environment: String => UiEnvironment = environment,
-      scope: (String, Session) => RemoteScope = scope
-  ): RemoteSettings = new RemoteSettings(keepFor, maxPages, loadFor, environment, scope)
+      scope: (String, Session) => RemoteScope = scope,
+      files: String = files
+  ): RemoteSettings = new RemoteSettings(keepFor, maxPages, loadFor, environment, scope, files)
 }
 
 object RemoteSettings {
 
   /** Kept for 30 seconds, 10,000 pages at once, 5 seconds to load. */
-  val default: RemoteSettings = new RemoteSettings(30.seconds, 10_000, 5.seconds, _ => UiServer.environment(), (_, _) => RemoteScope.none)
+  val default: RemoteSettings = new RemoteSettings(30.seconds, 10_000, 5.seconds, _ => UiServer.environment(), (_, _) => RemoteScope.none, "")
 }

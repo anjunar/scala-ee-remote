@@ -23,7 +23,7 @@ class UiEndpoint(ui: RemoteUi) extends RemoteEndpoint(ui)
 head.bind(RemoteClient.script(src = s"/${RemoteClient.fileName}", socket = "/ui"))
 ```
 
-An application on Remote is one JVM project: pages of the browser's components, a server, and what the server has anyway, such as a database. It compiles nothing to JavaScript and has no REST interface between its page and its data. The browser gets one program of about 8 KB (Brotli; 9 KB with gzip), the same for every application, and that program knows no component and no application.
+An application on Remote is one JVM project: pages of the browser's components, a server, and what the server has anyway, such as a database. It compiles nothing to JavaScript and has no REST interface between its page and its data. The browser gets one program of about 8 KB (Brotli; 10 KB with gzip), the same for every application, and that program knows no component and no application.
 
 What it is good for, and what not: pages for people who are connected, forms, lists, administration, everything that shows a server's data. Not a page that has to work without a connection, that answers a pointer while it moves (drawing, games, dragging), or whose visitors are too many to keep a page of each in memory. There the components run in the browser, as they do without Remote, and they are the same components.
 
@@ -67,7 +67,7 @@ JSON messages over a WebSocket. Both directions are queues with numbers. The pag
 | From the server | |
 |---|---|
 | `{"n", "token", "tree", "renew"?, "do"}` | A whole page, and after how many milliseconds to come over a new connection (16.9). Nodes are counted in the order of the document, on both sides, so none needs its number in the message |
-| `{"n", "done"?, "do"?}` | Event `done` is finished; operations: insert or move, remove, text, attributes, styles, properties, listeners, address and back, scroll of the page and of an element, bring into sight, focus, cookie, a watch and its end |
+| `{"n", "done"?, "do"?}` | Event `done` is finished; operations: insert or move, remove, text, attributes, styles, properties, listeners, address and back, scroll of the page and of an element, bring into sight, focus, cookie, a file to save, a watch and its end |
 | `{"resumed": true, "done"}`, `{"failed": true}`, `{"pong": true}` | The page is still there; it cannot be made |
 
 * **An event brings the values along.** A handler that reads a control sees what the user saw when they clicked. Values are applied before the handlers run.
@@ -97,7 +97,7 @@ In a local page they do the same. A rule goes to the browser with the listener, 
 |---|---|
 | Dragging: a table's column by its header or its edge, a window by its bar or its corner; fitting a column to its content; centring a window by measure | A table's columns move by Alt+Shift+Arrow and change their width by the arrow keys at the edge, as they do everywhere. CSS for windows |
 | Canvas, clipboard, WebAuthn, anything on `dom.*`; the islands of Scala EE UI, whose elements stay empty | A program of the page's own beside Remote's, on an element that the tree leaves alone, is possible and not designed yet |
-| File inputs: the page hears that one was chosen, not its content | An ordinary upload by HTTP |
+| A plain file input: the page hears that one was chosen, not its content | `fileUpload` (16.11) |
 
 ### 16.5 Address, Back and Forward
 
@@ -135,7 +135,7 @@ Measured (E-UI23) with the template's application, a list and forms on SQLite: a
 
 **The lists ask for what they need.** `HostElement.onSize`, `onVisible` and `watch` have the browser look after something and tell it, first and then whenever it changes (Scala EE UI's 16.7). In a page of the browser's own the lists read the DOM; on a server they are told, and are the same code otherwise.
 
-**What the browser tells.** `["w", number, kind, node...]` begins a watch and `["w", number]` ends it. One `ResizeObserver` serves all of those for sizes and one `IntersectionObserver` those for what is in sight; what changed goes along with the next event, or as an event of its own, and is applied before any handler runs. Four kinds are there: the size of an element, whether it is in sight, a list's viewport with its rows, and a table's header, which follows its body. Two of Scala EE UI's are not, the place of a window and the natural width of a column: they come with dragging. An event `scroll` says `top` and `left`. Of both the browser tells the newest only while the server is still busy with the one before, so a list that is scrolled by a hundred steps asks for a few screens of rows and not for a hundred.
+**What the browser tells.** `["w", number, kind, node...]` begins a watch and `["w", number]` ends it. One `ResizeObserver` serves all of those for sizes and one `IntersectionObserver` those for what is in sight; what changed goes along with the next event, or as an event of its own, and is applied before any handler runs. Four kinds are there: the size of an element, whether it is in sight, a list's viewport with its rows, and a table's header, which follows its body. Two of Scala EE UI's are not, the place of a window and the natural width of a column: they come with dragging. A size that is not told yet is measured before any event is: a browser may scroll by itself for a row that has just come, and tell of that before its `ResizeObserver` tells of the row. A page that hears of the place first lets go of the row without knowing its height, gets it back with the next place, and the list never stands still. An event `scroll` says `top` and `left`. Of both the browser tells the newest only while the server is still busy with the one before, so a list that is scrolled by a hundred steps asks for a few screens of rows and not for a hundred.
 
 **What the server tells.** `["m", n, top, left]` scrolls an element. The browser does not say it back: it knows where the server knows it to be, and tells the place only where that differs, because the content is shorter, or the user has gone on meanwhile. The rows stand one below the other between two empty boxes, as high as all that are not there. Where a row above the visible ones turns out higher than expected, the browser keeps what is seen in its place by itself, by its scroll anchoring; the program does it in a browser that has none (Safari). `scrollTo` of a list with rows of unknown height goes to where the row is thought to be, and `["v", row, list]` puts it under the upper edge once it is there.
 
@@ -175,7 +175,19 @@ There are two ways to a page. `TestBrowser(address)` is for the whole applicatio
 
 It does not lay out: nothing has a size or a place, and a list shows the rows of its first height. What depends on that is for a browser's test.
 
-### 16.11 Not in it
+### 16.11 Files, up and down
+
+A file goes by HTTP, beside the page's connection: messages keep their pace while it is on its way, and a browser saves and sends files better than a program could. The servlet `RemoteFiles` is the application's to deploy, below the path that `RemoteSettings.withFiles` names.
+
+**An address is all that joins the two.** Something of a page's gets one of 192 random bits, for as long as it is there: a download for five minutes, a field as long as it is in the page, both no longer than the page lives. A request is answered only if it comes with the page's own session, where the page has one, so an address that got out is of no use to anybody else.
+
+**Down.** `RemoteFiles.download(name, type)(write)` in a handler tells the browser an address, `["d", address]`, and the program follows it as a link with `download`. `write` runs in the request for it and writes to the response's stream: nothing is kept in memory or on disk, and the page is free meanwhile. The answer is an attachment for certain, whatever type it has, and nobody stores it.
+
+**Up.** `fileUpload(received)` is the browser's own field. The program sends what the user chooses, one file after the other, each as the body of a request with its name and its size in headers. The server writes it to a temporary file and tells the page how far it is, five times a second. `received` gets it in a turn of the page, outside of a batch as in `later`, and it is deleted afterwards, also when the page has ended meanwhile. `maxSize` and `accept` are checked on the server, before a byte is stored; the browser does not even send what is too large. A file that did not arrive whole is a `problem` of the field and never reaches `received`.
+
+What was chosen in the first answer, before the program ran, is sent once the page is connected. A file that is on its way when the server restarts is lost, and the user chooses it again.
+
+### 16.12 Not in it
 
 JavaFX, Android and iOS as a remote client. The protocol knows elements and attributes; for a toolkit it would need a vocabulary of its own. Pages that are part local and part remote. A page that moves to another server.
 

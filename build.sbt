@@ -82,7 +82,7 @@ lazy val remoteClient = project
     notPublished,
     libraryDependencies += "org.scala-js" %% "scalajs-dom" % scalajsDomV,
     scalaJSUseMainModuleInitializer := true,
-    // 8 to 9 KB compressed instead of 16. Scala.js gives the Closure compiler up some day; whatever minifies then can stand here.
+    // 10 KB compressed instead of 16 or more. Scala.js gives the Closure compiler up some day; whatever minifies then can stand here.
     Compile / fullLinkJS / scalaJSLinkerConfig ~= closureCompiled
   )
 @scala.annotation.nowarn("cat=deprecation")
@@ -104,7 +104,7 @@ def remoteRow(platform: String): Seq[Setting[?]] = Def.settings(
   // The endpoint's callbacks are found through its description, as the container's beans are.
   reflectionScope := ReflectionScope.Annotated,
   Compile / unmanagedSourceDirectories := Seq("scala", platform).map((ThisBuild / baseDirectory).value / "remote" / "src" / "main" / _),
-  Test / unmanagedSourceDirectories    := Seq((ThisBuild / baseDirectory).value / "remote" / "src" / "test" / "scala"),
+  Test / unmanagedSourceDirectories    := Seq("scala", platform).map((ThisBuild / baseDirectory).value / "remote" / "src" / "test" / _),
   libraryDependencies ++= Seq(
     "com.anjunar"   %% "scala-ee-websocket-api" % webSocketV,
     "org.scalatest" %% "scalatest"              % scalatestV % Test

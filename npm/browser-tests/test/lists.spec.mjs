@@ -125,6 +125,23 @@ for (const place of ['local', 'remote']) {
       expect(number((await seen(page, viewport.list, '.ui-virtual-list-cell')).texts[0])).toBeLessThan(49998);
     });
 
+    test('a list stands still where the browser scrolls before it tells how high the new rows are', async ({ page }) => {
+      // As WebKit does, within a frame.
+      await page.addInitScript(() => {
+        const Told = window.ResizeObserver;
+        window.ResizeObserver = class extends Told {
+          constructor(callback) { super((entries, self) => setTimeout(() => callback(entries, self), 40)); }
+        };
+      });
+      await page.reload();
+      await page.waitForFunction(() => window.listFixtures);
+      await open(page, 'list');
+      await page.evaluate(() => listFixtures.scrollTo(50000));
+      await settled(page);
+      for (let i = 0; i < 12; i++) await turn(page, viewport.list, -35);
+      expect((await seen(page, viewport.list, '.ui-virtual-list-cell')).gap).toBe(0);
+    });
+
     test('a list follows the size of its frame, and changes of its items', async ({ page }) => {
       await open(page, 'list');
       await page.evaluate(() => { document.querySelector('#frame').style.height = '900px'; });

@@ -9,7 +9,7 @@ import com.anjunar.scalaee.servlet.container.{DeploymentInfo, Servlets}
 import com.anjunar.scalaee.servlet.http.{HttpFilter, HttpServlet, HttpServletRequest, HttpServletResponse}
 import com.anjunar.scalaee.servlet.{Authentication, DispatcherType, FilterChain}
 import com.anjunar.scalaee.ui.remote.cdi.{RemoteCdi, RemoteCdiHandshake}
-import com.anjunar.scalaee.ui.remote.{RemoteClient, RemoteEndpoint, RemoteSettings, RemoteUi}
+import com.anjunar.scalaee.ui.remote.{RemoteClient, RemoteEndpoint, RemoteFiles, RemoteSettings, RemoteUi}
 import com.anjunar.scalaee.ui.ssr.UiServer
 import com.anjunar.scalaee.websocket.ServerEndpoint
 import com.anjunar.scalaee.websocket.container.WebSocketDeploymentInfo
@@ -26,7 +26,7 @@ trait Pages {
 @ApplicationScoped class OpenPages(container: Instance[Any]) extends Pages {
   private val cdi = new RemoteCdi(container)
 
-  val ui: RemoteUi = new RemoteUi(visit => new Office(visit.url, visit.environment), RemoteSettings.default.withScope(cdi))
+  val ui: RemoteUi = new RemoteUi(visit => new Office(visit.url, visit.environment), RemoteSettings.default.withScope(cdi).withFiles("/files"))
 
   def first(url: String, request: HttpServletRequest): String = {
     val scope       = cdi.first(request)
@@ -83,6 +83,8 @@ private final class Documents(pages: Pages) extends HttpServlet {
     info.addFilter(Servlets.filter("sign-in", SignIn).setAsyncSupported(true))
     info.addFilterUrlMapping("sign-in", "/*", DispatcherType.Request)
     info.addServlet(Servlets.servlet("documents", new Documents(pages)).addMapping("/"))
+    val files = new RemoteFiles(pages.ui)
+    info.addServlet(Servlets.servlet("files", files).addMapping(files.mapping))
     val _ = WebSocketDeploymentInfo().addEndpoint(Reflection.of[UiEndpoint]).install(info)
   }
 }

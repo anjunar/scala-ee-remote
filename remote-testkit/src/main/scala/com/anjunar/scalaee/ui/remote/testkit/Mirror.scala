@@ -112,7 +112,7 @@ private[remote] final class Mirror {
       case "l"                   => element.listeners = listeners(operation(2))
       case "w" if operation.length == 2 => watches.remove(int(1)).getOrElse(throw new IllegalStateException("a watch ended twice"))
       case "w"                   => watches(int(1)) = int(2) -> (3 until operation.length).map(i => nodes(int(i)).asInstanceOf[Element]).toVector
-      case "u" | "r" | "b" | "y" | "f" | "v" | "m" | "c" => commands += operation
+      case "u" | "r" | "b" | "y" | "f" | "v" | "m" | "c" | "d" => commands += operation
       case other                 => throw new IllegalArgumentException(s"no operation: $other")
     }
   }

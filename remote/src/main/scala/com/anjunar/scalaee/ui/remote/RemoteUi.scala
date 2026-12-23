@@ -45,6 +45,7 @@ final class RemoteVisit private[remote] (val url: String, val session: Session, 
   */
 final class RemoteUi(page: RemoteVisit => AbstractComponent, val settings: RemoteSettings = RemoteSettings.default) {
   private val pages            = new ConcurrentHashMap[String, RemotePage]
+  private val shared           = new ConcurrentHashMap[String, RemoteUi.Shared]
   private val lock             = new Object
   private var sweeping: Subscription | Null = null
   @volatile private var closed = false
@@ -89,7 +90,20 @@ final class RemoteUi(page: RemoteVisit => AbstractComponent, val settings: Remot
   private[remote] def resume(token: String, seen: Int, caller: Any, connection: RemoteConnection): Option[RemotePage] =
     Option(pages.get(token)).filter(found => found.caller == caller && found.resume(seen, connection))
 
-  private[remote] def ended(page: RemotePage): Unit = { val _ = pages.remove(page.token) }
+  private[remote] def ended(page: RemotePage): Unit = {
+    pages.remove(page.token)
+    val _ = shared.values.removeIf(_.page eq page)
+  }
+
+  /** Gives something of a page's an address that nobody can guess, until it is closed or the page ends: a file has one. */
+  private[remote] def share(page: RemotePage, what: Any): (String, Subscription) = {
+    if (settings.files.isEmpty) throw new IllegalStateException("Files need RemoteSettings.withFiles, and the servlet RemoteFiles there.")
+    val name = Tokens.next()
+    shared.put(name, new RemoteUi.Shared(page, what))
+    s"${settings.files}/$name" -> Subscription.onClose { val _ = shared.remove(name) }
+  }
+
+  private[remote] def sharedAs(name: String): Option[RemoteUi.Shared] = Option(shared.get(name))
 
   /** While pages live, those are ended that nobody came back to or whose session has ended, and connections closed that
     * nothing is heard from.
@@ -105,6 +119,9 @@ final class RemoteUi(page: RemoteVisit => AbstractComponent, val settings: Remot
 
 object RemoteUi {
   private val SweepEvery = 2.seconds
+
+  /** Something of a page's that is asked for by HTTP. */
+  private[remote] final class Shared(val page: RemotePage, val what: Any)
 
   /** Runs `body` in the next turn of `component`'s page, once the current handler is done, unless the component is gone
     * by then. For two things:
