@@ -3,7 +3,7 @@ import { cpSync, mkdirSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 
-// The template as somebody gets it: a copy, `sbt run`, a browser. Before: sbt publishAllLocal. node template.mjs
+// The template as somebody gets it: a copy, its test, `sbt run`, a browser. Before: sbt publishAllLocal. node template.mjs
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const copy = `${root}target/template-run`;
 rmSync(copy, { recursive: true, force: true });
@@ -17,11 +17,16 @@ const start = () => new Promise((resolve, reject) => {
   sbt.on('exit', code => reject(new Error(`sbt ended with ${code}.`)));
 });
 const stop = () => {
+  if (!sbt) return;
   if (process.platform === 'win32') execSync(`taskkill /pid ${sbt.pid} /t /f`, { stdio: 'ignore' });
   else sbt.kill();
 };
 let browser;
 try {
+  // Its own test, without a browser. sbt ends with 0 on Windows whatever happened.
+  const tested = execSync('sbt --server --no-colors testFull', { cwd: copy, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+  if (!/failed 0, errors 0, passed 1\b/.test(tested)) throw new Error(tested);
+  console.log('Its test passes.');
   await start();
   browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
