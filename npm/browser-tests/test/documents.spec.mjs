@@ -1,4 +1,4 @@
-import { test as base, expect } from '@playwright/test';
+import { test as base, expect } from '../strict.mjs';
 import { network } from '../network.mjs';
 import { startServer } from '../server.mjs';
 
@@ -22,7 +22,7 @@ const isState = (page, state, options) => expect(host(page)).toHaveAttribute('da
 let keys = 0;
 const freshKey = info => `${info.project.name}-${info.workerIndex}-${Date.now()}-${keys++}`;
 async function open(page, address, query) {
-  await page.goto(`${address}/open/document?${query}`);
+  await page.goto(`${address}/editors/document?${query}`);
   await isState(page, 'connected');
   await expect(page.locator('#text .ember-ribbon')).toBeVisible();
 }
@@ -105,7 +105,7 @@ test('a picture goes to the application, and the document has its address', asyn
 });
 
 test('what is no document is not shown, and stays as it is', async ({ page, net }) => {
-  await page.goto(`${net.address}/open/document?bad=yes`);
+  await page.goto(`${net.address}/editors/document?bad=yes`);
   await expect(page.locator('#text [role=alert]')).toHaveText('This document cannot be shown.');
   await expect(log(page)).toContainText('failed: ');
   await page.locator('#save').click();

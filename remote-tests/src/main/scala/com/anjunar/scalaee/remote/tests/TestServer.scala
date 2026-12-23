@@ -10,9 +10,11 @@ import com.anjunar.scalaee.servlet.cdi.ServletCdi
 import com.anjunar.scalaee.servlet.container.{DeploymentManager, Servlets}
 import com.anjunar.scalaee.servlet.http.{HttpFilter, HttpServlet, HttpServletRequest, HttpServletResponse}
 
+import java.lang.management.ManagementFactory
 import java.nio.file.{Files, Path}
 import scala.concurrent.duration.*
 import scala.concurrent.{Await, Future}
+import scala.jdk.CollectionConverters.*
 
 /** The server of the tests, with five applications: `/shop`, a whole one with CDI, `/open`, for everybody, `/brief`, which waits for nobody long, `/resting`, whose users have to do something, and `/`, for who is
   * signed in. A `GET` of `/login?user=ada` signs in, `/logout` ends the session. `/client` is a page
@@ -35,7 +37,8 @@ final class TestServer(
       }
       else if (request.servletPath == "/logout") request.getSession(false).foreach(_.invalidate())
       response.contentType = "text/plain"
-      response.writer.write(s"${forAll.size} ${forAll.connected} ${forUsers.size} ${forUsers.connected} ${living}")
+      if (request.servletPath == "/heap") response.writer.write(TestServer.heap())
+      else response.writer.write(s"${forAll.size} ${forAll.connected} ${forUsers.size} ${forUsers.connected} ${living}")
     }
   }
 
@@ -67,20 +70,25 @@ final class TestServer(
 
   private object Client extends HttpServlet {
     override protected def doGet(request: HttpServletRequest, response: HttpServletResponse): Unit =
-      if (client.isEmpty) response.sendError(404)
+      if (request.servletPath == TestServer.Styles) {
+        response.contentType = "text/css;charset=UTF-8"
+        response.writer.write(TestTables.Styles)
+      } else if (client.isEmpty) response.sendError(404)
       else if (request.servletPath == "/client.js") {
         response.contentType = "text/javascript;charset=UTF-8"
         response.writer.write(Files.readString(client.get))
       } else {
         response.contentType = "text/html;charset=UTF-8"
+        val styles = if (request.requestURI == "/shell/document") "'self' 'unsafe-inline'" else "'self'" // Ember's own
+        response.setHeader("Content-Security-Policy", s"default-src 'self'; style-src $styles")
         response.writer.write(
-          """<!doctype html><html lang="en"><head><title data-ui-head="title">Client</title></head><body><div id="root"></div><script type="module" src="/client.js"></script></body></html>"""
+          """<!doctype html><html lang="en"><head><title data-ui-head="title">Client</title><link rel="stylesheet" href="/test.css"></head><body><div id="root"></div><script type="module" src="/client.js"></script></body></html>"""
         )
       }
   }
 
-  info.addServlet(Servlets.servlet("sessions", Sessions).addMappings("/login", "/logout", "/count"))
-  info.addServlet(Servlets.servlet("client", Client).addMappings("/client", "/shell/*", "/client.js"))
+  info.addServlet(Servlets.servlet("sessions", Sessions).addMappings("/login", "/logout", "/count", "/heap"))
+  info.addServlet(Servlets.servlet("client", Client).addMappings("/client", "/shell/*", "/client.js", TestServer.Styles))
 
   info.addServlet(Servlets.servlet("pictures", TestDocuments.Pictures).addMappings("/pictures", "/pictures/*"))
   info.addServlet(Servlets.servlet("who", Who).addMapping("/who"))
@@ -88,12 +96,15 @@ final class TestServer(
   info.addFilterUrlMapping("sign-in", "/*", DispatcherType.Request)
 
   val forAll: RemotePages =
-    Remote.install(info, open(RemoteSettings().setName("open").setPath("/open").setAnonymous(true).setTitle("Open").setSecret(TestServer.Secret).setFormMapper(TestForms.mapper).addIslands(TestIslands.code, EmberInput.code)))(TestPages.of)
+    Remote.install(info, open(TestServer.settings("open").setPath("/open").setAnonymous(true).setTitle("Open").setSecret(TestServer.Secret).setFormMapper(TestForms.mapper).addIslands(TestIslands.code)))(TestPages.of)
+
+  // Apart from the others, whose documents have a stricter policy.
+  Remote.install(info, TestServer.settings("editors").setPath("/editors").setAnonymous(true).setSecret(TestServer.Secret).addIslands(EmberInput.code))(TestPages.of)
 
   // Its states are of use for as long as it runs.
-  Remote.install(info, RemoteSettings().setName("brief").setPath("/brief").setAnonymous(true).setGrace(1.second).setHiddenFor(1.second).setFormMapper(TestForms.mapper))(TestPages.of)
+  Remote.install(info, TestServer.settings("brief").setPath("/brief").setAnonymous(true).setGrace(1.second).setHiddenFor(1.second).setFormMapper(TestForms.mapper))(TestPages.of)
 
-  Remote.install(info, RemoteSettings().setName("resting").setPath("/resting").setAnonymous(true).setSecret(TestServer.Secret).setIdleFor(2.seconds).setFormMapper(TestForms.mapper).addIslands(TestIslands.code))(TestPages.of)
+  Remote.install(info, TestServer.settings("resting").setPath("/resting").setAnonymous(true).setSecret(TestServer.Secret).setIdleFor(2.seconds).setFormMapper(TestForms.mapper).addIslands(TestIslands.code))(TestPages.of)
 
   val shop: RemotePages =
     Remote.install(info, RemoteSettings().setName("shop").setPath(Shop.Home).setSecret(TestServer.Secret).setScopes(RemoteCdi(TestServer.container)))(Shop.of(TestServer.container))
@@ -125,6 +136,20 @@ final class TestServer(
 
 object TestServer {
   final val Secret = "the secret of the tests, and of nobody else"
+  final val Styles = "/test.css"
+
+  /** For the load runs: the bytes in use after a collection, the processor time so far in milliseconds, the time of all
+    * collections so far, and the threads of the system's.
+    */
+  private def heap(): String = {
+    (1 to 3).foreach(_ => System.gc())
+    val memory = ManagementFactory.getMemoryMXBean
+    val system = ManagementFactory.getOperatingSystemMXBean.asInstanceOf[com.sun.management.OperatingSystemMXBean]
+    val pauses = ManagementFactory.getGarbageCollectorMXBeans.asScala.map(_.getCollectionTime).sum
+    s"${memory.getHeapMemoryUsage.getUsed} ${system.getProcessCpuTime / 1000000} $pauses ${ManagementFactory.getThreadMXBean.getThreadCount}"
+  }
+
+  private def settings(name: String): RemoteSettings = RemoteSettings().setName(name).addStyles(Styles)
 
   private[tests] val container = SeContainerInitializer().initialize()
 

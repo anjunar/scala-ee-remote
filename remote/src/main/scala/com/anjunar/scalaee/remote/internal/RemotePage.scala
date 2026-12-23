@@ -35,8 +35,6 @@ private[remote] final class RemotePage(
   private var connection: Subscription | Null = null // in the page's turn
   @volatile private var line: RemoteLine | Null = null
   @volatile private var awaySince             = 0L
-  @volatile private var busySince             = 0L
-  @volatile private var busyThread: Thread | Null = null
   private var isReported                      = false // the watcher's
   private var toldFailure                     = 0L
   @volatile private var hiddenSince           = if (before.isHidden) System.nanoTime() else 0L
@@ -197,7 +195,7 @@ private[remote] final class RemotePage(
   def unseenSince: Long = if (hiddenSince != 0) hiddenSince else awaySince
 
   /** Whether the page can end now and be built again when the user is back. */
-  def canPark: Boolean = !isParking.get && !isEnded.get && busySince == 0 && keptOpen.get == 0 && !files.isBusy
+  def canPark: Boolean = !isParking.get && !isEnded.get && live.busySince == 0 && keptOpen.get == 0 && !files.isBusy
 
   def isGoing: Boolean = isParking.get || isEnded.get
 
@@ -226,7 +224,7 @@ private[remote] final class RemotePage(
   /** The watcher comes by. */
   def look(now: Long): Unit = {
     val away = awaySince
-    val busy = busySince
+    val busy = live.busySince
     if (away != 0 && now - away > settings.grace.toNanos) end(RemoteWord.Gone)
     if (!isSignedIn) end(RemoteWord.Login)
     files.look(now)
@@ -235,8 +233,7 @@ private[remote] final class RemotePage(
     if (busy == 0 || now - busy < settings.busyWarning.toNanos) isReported = false
     else if (!isReported) {
       isReported = true
-      val thread = busyThread
-      val stack  = if (thread == null) "" else thread.getStackTrace.take(StackDepth).map(line => s"\n\tat $line").mkString
+      val stack = live.busyThread.fold("")(_.getStackTrace.take(StackDepth).map(line => s"\n\tat $line").mkString)
       RemoteLog.warning(s"$this has been busy for ${(now - busy) / 1000000000} s and answers nothing meanwhile.$stack")
     }
   }
@@ -253,17 +250,15 @@ private[remote] final class RemotePage(
   private def run(task: => Unit): Unit = live.environment.dispatcher.execute(() => guarded(task))
 
   private def guarded(task: => Unit): Unit = if (!isEnded.get) {
-    busyThread = Thread.currentThread
-    busySince = System.nanoTime()
     try task
     catch {
       case error: RemoteProtocolException =>
         RemoteLog.warning(s"$this ends: ${error.getMessage}")
-        end(RemoteWord.Protocol)
+        end(if (error.isTooLarge) RemoteWord.Large else RemoteWord.Protocol)
       case error: Throwable =>
         RemoteLog.error(s"$this cannot go on.", error)
         end(RemoteWord.Broken)
-    } finally busySince = 0
+    }
   }
 }
 

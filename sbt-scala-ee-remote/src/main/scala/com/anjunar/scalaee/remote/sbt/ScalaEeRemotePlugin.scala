@@ -35,12 +35,13 @@ object ScalaEeRemotePlugin extends AutoPlugin:
       val own              = (Runtime / fullClasspath).value.map(_.data).filterNot(entry => libraries(entry.id)).distinctBy(_.id)
       val (count, all)     = RemoteScan.in(own.map(converter.toPath))
       val (found, useless) = RemoteScan.judge(all, remoteCheckAllowed.value)
-      val log              = streams.value.log
-      found.foreach(finding => log.error(s"${finding.place}: ${finding.text}"))
-      useless.foreach(one => log.error(s"remoteCheckAllowed: nothing in ${one.in} has or uses ${one.what} any more."))
-      if found.nonEmpty || useless.nonEmpty then
-        throw new MessageOnlyException(s"remoteCheck: ${found.size + useless.size} in ${count} classes of ${name.value}; remoteCheckAllowed takes what is right as it is")
-      log.info(s"remoteCheck: ${name.value} can run on the server, $count classes")
+      val problems         =
+        found.map(finding => s"${finding.place}: ${finding.text}") ++
+          useless.map(one => s"remoteCheckAllowed: nothing in ${one.in} has or uses ${one.what} any more.")
+      // All in the message: `sbt dev` shows that over the page.
+      if problems.nonEmpty then
+        throw new MessageOnlyException((s"${name.value} is not for a server as it is. What is right nevertheless, remoteCheckAllowed takes." +: problems).mkString("\n  "))
+      streams.value.log.info(s"remoteCheck: ${name.value} can run on the server, $count classes")
     },
     Test / test     := (Test / test).dependsOn(before("test")).evaluated,
     Test / testFull := Def.uncached((Test / testFull).dependsOn(before("test")).value),

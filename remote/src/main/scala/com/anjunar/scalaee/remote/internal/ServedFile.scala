@@ -46,7 +46,10 @@ private[remote] object ServedFile {
   /** The file that the class path has at this place. */
   def at(path: String, base: String, extension: String, beside: Class[?]): ServedFile = {
     val stream = beside.getResourceAsStream(path)
-    if (stream == null) throw new IllegalStateException(s"The class path has no $path.")
+    if (stream == null) {
+      val hint = if (System.getProperty("org.graalvm.nativeimage.imagecode") == null) "" else " A native image has only the files that a reachability-metadata.json names."
+      throw new IllegalStateException(s"The class path has no $path.$hint")
+    }
     try new ServedFile(base, extension, stream.readAllBytes())
     finally stream.close()
   }

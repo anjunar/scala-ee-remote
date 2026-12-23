@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../strict.mjs';
 
 // A page of the server's within a page that runs in the browser: the component of scala-ee-remote-player (6.5).
 test('a remote page is a component like others', async ({ page }) => {

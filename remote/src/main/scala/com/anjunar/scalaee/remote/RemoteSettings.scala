@@ -34,6 +34,13 @@ final class RemoteSettings {
   /** The document around the page, for a browser that begins. */
   var document: RemoteDocument => String = _.html
 
+  /** What the browser may load and run in the document, its `Content-Security-Policy`. If nobody says otherwise: scripts,
+    * style sheets, fonts and connections of this server, pictures of this server and those that are written in the page,
+    * nothing that is written into the document itself, and no frame of another site around it. An application that needs
+    * more says all of it; an empty text sends no policy.
+    */
+  var contentSecurityPolicy: Option[String] = None
+
   /** The document's title, until the page sets one. */
   var title: String = ""
 
@@ -88,8 +95,8 @@ final class RemoteSettings {
   /** What a browser may say in a second, on the average. One that says more is heard later. */
   var maxMessagesPerSecond: Int = 200
 
-  /** The characters that a browser may say at once, and that a text may have which a user enters: 4 Mi, and not less than
-    * the state of a page. What is longer ends the page. A document with its pictures in it is long; they belong into a
+  /** The characters that a browser may say at once, and that a user may enter in the fields of a page, its long texts
+    * altogether: 4 Mi, and not less than the state of a page. What is longer ends the page. A document with its pictures in it is long; they belong into a
     * store of the application's.
     */
   var maxMessageSize: Int = 4 * 1024 * 1024
@@ -139,6 +146,7 @@ final class RemoteSettings {
   def setPath(path: String): RemoteSettings                                = { this.path = path; this }
   def setDocuments(documents: Boolean): RemoteSettings                     = { this.documents = documents; this }
   def setDocument(document: RemoteDocument => String): RemoteSettings      = { this.document = document; this }
+  def setContentSecurityPolicy(policy: String): RemoteSettings             = { contentSecurityPolicy = Some(policy); this }
   def setTitle(title: String): RemoteSettings                              = { this.title = title; this }
   def addStyles(addresses: String*): RemoteSettings                        = { styles = styles ++ addresses; this }
   def setUser(user: HttpServletRequest => Option[String]): RemoteSettings  = { this.user = user; this }
@@ -173,7 +181,13 @@ final class RemoteSettings {
   def setLatency(latency: FiniteDuration): RemoteSettings                  = { this.latency = latency; this }
   def setWebSockets(webSockets: WebSocketDeploymentInfo): RemoteSettings   = { this.webSockets = Some(webSockets); this }
 
+  private[remote] def policy: String = contentSecurityPolicy.getOrElse {
+    val styles = if (islands.exists(_.hasInlineStyles)) "'self' 'unsafe-inline'" else "'self'"
+    s"default-src 'self'; img-src 'self' data: blob:; style-src $styles; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'"
+  }
+
   private[remote] def check(): Unit = {
+    require(contentSecurityPolicy.forall(_.forall(char => char >= ' ' && char <= '~')), "A content security policy is one line of plain characters.")
     require(name.matches("[A-Za-z0-9_-]+"), s"The name of a remote application is letters, digits, - and _, not '$name'.")
     require(path.startsWith("/") && (path == "/" || !path.endsWith("/")), s"The path of a remote application begins with / and does not end with one, unlike '$path'.")
     require(texts.nonEmpty, "The player needs its texts in one language at least.")

@@ -1,0 +1,6 @@
+{
+  "resources": [
+    { "glob": "com/anjunar/scalaee/remote/tests/note.js" },
+    { "glob": "com/anjunar/scalaee/remote/tests/note.css" }
+  ]
+}

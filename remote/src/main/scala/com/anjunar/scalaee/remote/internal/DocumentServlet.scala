@@ -7,6 +7,7 @@ import com.anjunar.scalaee.servlet.http.{HttpServlet, HttpServletRequest, HttpSe
 /** Answers every address of an application with the document around the page (docs/ARCHITECTURE.md 4.3). */
 private[remote] final class DocumentServlet(pages: RemotePages) extends HttpServlet {
   private val settings = pages.settings
+  private val policy   = settings.policy
 
   override protected def doGet(request: HttpServletRequest, response: HttpServletResponse): Unit =
     if (!wantsDocument(request)) response.sendError(HttpServletResponse.SC_NOT_FOUND)
@@ -26,6 +27,7 @@ private[remote] final class DocumentServlet(pages: RemotePages) extends HttpServ
         response.setHeader("Cache-Control", "private, no-cache")
         response.setHeader("Vary", "Accept-Language, Cookie")
         response.setHeader("X-Content-Type-Options", "nosniff")
+        if (policy.nonEmpty) response.setHeader("Content-Security-Policy", policy)
         response.writer.write(settings.document(new RemoteDocument(request, language, settings.title, head, body)))
     }
 

@@ -80,6 +80,37 @@ class TestKitSuite extends FunSuite {
     }
   }
 
+  test("an address may have an umlaut in it") {
+    visiting(address = s"/Büro 7/client?key=${UUID.randomUUID()}") { page =>
+      assert(page.address.startsWith("/B%C3%BCro%207/client?key="), page.address)
+      page.one("#name").enter("Anjunar and friends")
+      page.resume()
+      assertEquals(page.one("#name").value, "Anjunar and friends")
+    }
+  }
+
+  test("a page has no more files at once than a thousand, however small they are") {
+    visiting(address = "/files") { page =>
+      val field = page.one("#choose")
+      page.attach(field, (1 to 1001).map(number => TestFile(s"$number.csv", "text/csv", ""))*)
+      assertEquals(page.all("#taken li").size, 1000)
+      assertEquals(page.one("#status").text, "TooMuch(1001.csv)")
+      page.button("hide").click()
+      page.button("hide").click()
+      page.attach(page.one("#choose"), TestFile("again.csv", "text/csv", ""))
+      assertEquals(page.all("#taken li").size, 1001)
+    }
+  }
+
+  test("what the user enters has an end") {
+    visiting(_.setMaxMessageSize(400000), s"/client?key=${UUID.randomUUID()}") { page =>
+      page.one("#name").enter("x" * 200000)
+      page.one("#search").enter("y" * 190000)
+      page.one("#search").enter("z" * 201000)
+      assertEquals(page.ending, Some("large"))
+    }
+  }
+
   test("an interruption loses nothing") {
     visiting() { page =>
       page.button("add").click()

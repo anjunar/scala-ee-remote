@@ -1,4 +1,4 @@
-import { test as base, expect } from '@playwright/test';
+import { test as base, expect } from '../strict.mjs';
 import { network } from '../network.mjs';
 
 // Tables and lists that scroll in the browser and have their rows on the server, and columns that the user drags

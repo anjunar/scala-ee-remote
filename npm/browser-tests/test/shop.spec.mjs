@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../strict.mjs';
 
 // An application that is all on the server (Shop): signing in, a list, a form, services from CDI (docs/ARCHITECTURE.md 7.4).
 const server = 'http://127.0.0.1:4193';

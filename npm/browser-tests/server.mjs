@@ -4,11 +4,13 @@ import { fileURLToPath } from 'node:url';
 
 const target = name => fileURLToPath(new URL('../../target/' + name, import.meta.url));
 
-/** Starts the test server (remote-tests) at this port; resolves when it listens. */
+/** Starts the test server (remote-tests) at this port; resolves when it listens. With REMOTE_TEST_SERVER=native it is the
+  * native image that native.mjs has built. */
 export function startServer(port, options = []) {
-  const java = spawn(process.env.JAVA_HOME ? `${process.env.JAVA_HOME}/bin/java` : 'java',
-    ['-Xmx256m', ...options, '-cp', readFileSync(target('test-server.classpath'), 'utf8'), 'com.anjunar.scalaee.remote.tests.TestServer',
-      String(port), target('player-tests/main.js')],
+  const program = process.env.REMOTE_TEST_SERVER === 'native' ? [target('native/test-server')]
+    : [process.env.JAVA_HOME ? `${process.env.JAVA_HOME}/bin/java` : 'java', '-cp', readFileSync(target('test-server.classpath'), 'utf8')];
+  const main = program.length > 1 ? ['com.anjunar.scalaee.remote.tests.TestServer'] : [];
+  const java = spawn(program[0], ['-Xmx256m', ...options, ...program.slice(1), ...main, String(port), target('player-tests/main.js')],
     { stdio: ['pipe', 'pipe', 'inherit'] });
   /** As a deployment stops it: the server says goodbye. `kill` is a power cut. */
   java.stop = () => new Promise(resolve => { java.on('exit', resolve); java.stdin.end(); });

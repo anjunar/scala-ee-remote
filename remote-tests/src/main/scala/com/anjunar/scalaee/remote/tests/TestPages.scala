@@ -44,6 +44,7 @@ object TestPages {
     kind match {
       case "routes" => TestRoutes.main(path.take(path.indexOf("/routes") + "/routes".length), page.address)
       case "files"  => TestFiles.main
+      case "office" => TestOffice.main
       case "client" => TestForms.main(page)
       case "island" => TestIslands.main(page)
       case "document" => TestDocuments.main(page)

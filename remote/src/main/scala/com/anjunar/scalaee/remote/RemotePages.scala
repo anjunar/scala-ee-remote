@@ -57,10 +57,17 @@ final class RemotePages private[remote] (
 
   // --- who may come -----------------------------------------------------------------------------------------------------
 
-  /** Whose pages this request can open, if any. */
+  /** Whose pages this request can open, if any. Where somebody else has signed in with the same session since, the pages
+    * of the one before end.
+    */
   private[remote] def owner(request: HttpServletRequest): Option[Owner] = {
     val user = settings.user(request)
-    Option.when(user.nonEmpty || settings.anonymous)(Owner(request.getSession(false).map(RemoteFilter.nameFor), user))
+    Option.when(user.nonEmpty || settings.anonymous) {
+      val owner = Owner(request.getSession(false).map(RemoteFilter.nameFor), user)
+      if (owner.session.nonEmpty && user.nonEmpty)
+        all.filter(page => page.owner.session == owner.session && page.owner.user.exists(_ != user.get)).foreach(_.end(RemoteWord.Login))
+      owner
+    }
   }
 
   /** What the player needs to know before it can say hello. */

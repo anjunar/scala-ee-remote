@@ -13,10 +13,14 @@ import com.anjunar.scalaee.ui.statement.{foreach, when}
 import java.nio.charset.StandardCharsets.UTF_8
 import java.security.MessageDigest
 import java.util.HexFormat
+import java.util.concurrent.Semaphore
 
 /** Files there and back (docs/ARCHITECTURE.md 7.5). */
 object TestFiles {
   final val Row = "a row of a long table\n"
+
+  /** Whether the slow file is on its way, and whether it may come to an end. */
+  val writing, goingOn = new Semaphore(0)
 
   def hash(bytes: Array[Byte]): String = HexFormat.of.formatHex(MessageDigest.getInstance("SHA-256").digest(bytes), 0, 8)
 
@@ -28,6 +32,11 @@ object TestFiles {
 
     button("report")(RemoteFiles.current.download("Bericht März 2026 (1).csv", "text/csv; charset=UTF-8", "Zeile;1\n".getBytes(UTF_8)))
     button("long")(RemoteFiles.current.download("long.txt", "text/plain")(out => (1 to 100000).foreach(_ => out.write(Row.getBytes(UTF_8)))))
+    button("slow")(RemoteFiles.current.download("slow.txt", "text/plain") { out =>
+      writing.release()
+      goingOn.acquire()
+      out.write("slow".getBytes(UTF_8))
+    })
     button("unwritable")(RemoteFiles.current.download("never.txt", "text/plain")(_ => throw new IllegalStateException("expected: a file that cannot be written")))
     button("hide")(shown.set(!shown.get))
     tag("p", "status") { text(status) {} }

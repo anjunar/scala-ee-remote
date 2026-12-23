@@ -38,6 +38,12 @@ class RemoteSuite extends FunSuite {
     assertEquals(document.headers.firstValue("Cache-Control").get, "private, no-cache")
     val html = document.body
     assert(html.contains("""<html lang="de">""") && html.contains("<title>Open</title>") && html.contains("Diese Seite braucht JavaScript."), html)
+    assertEquals(
+      document.headers.firstValue("Content-Security-Policy").get,
+      "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'"
+    )
+    // Ember writes styles itself.
+    assert(visitor().get("/editors/document").headers.firstValue("Content-Security-Policy").get.contains("; style-src 'self' 'unsafe-inline'; "))
     assert(!html.contains("<style") && """<script[^>]*>[^<]""".r.findFirstIn(html).isEmpty)
     val script = """src="([^"]*)"""".r.findFirstMatchIn(html).get.group(1)
     val style  = """href="([^"]*)"""".r.findFirstMatchIn(html).get.group(1)
@@ -236,6 +242,18 @@ class RemoteSuite extends FunSuite {
     line.expectBatch(" ada\"")
     val _ = ada.get("/logout")
     assertEquals(line.reason(), "login")
+    eventually(server.forUsers.size == 0)
+  }
+
+  test("a page ends when somebody else signs in with its session") {
+    val ada  = visitor("ada")
+    val line = ada.open("/")
+    line.expectBatch(" ada\"")
+    val _ = ada.get("/login?user=eve")
+    val next = ada.open("/")
+    next.expectBatch(" eve\"")
+    assertEquals(line.reason(), "login")
+    next.say("bye")
     eventually(server.forUsers.size == 0)
   }
 

@@ -19,13 +19,18 @@ import com.anjunar.scalaee.ui.html.HeadEntry
   * with Scala.js and says with `IslandElement.define` what it fills. The browser loads it with the first page that has such
   * an island, and only once.
   */
-final class IslandCode private (val name: String, val program: String, val styles: Seq[String], beside: Class[?]) {
+final class IslandCode private (val name: String, val program: String, val styles: Seq[String], beside: Class[?], val hasInlineStyles: Boolean = false) {
   require(name.matches("[A-Za-z0-9_-]+") && name != PlayerFiles.Name, s"The name of an island's code is letters, digits, - and _, and not '${PlayerFiles.Name}'; it is '$name'.")
 
   private lazy val script: ServedFile      = ServedFile.at(program, name, "js", beside)
   private lazy val sheets: Seq[ServedFile] = styles.zipWithIndex.map((path, index) => ServedFile.at(path, s"$name-$index", "css", beside))
 
   private[remote] def files: Seq[ServedFile] = script +: sheets
+
+  /** The same code, which writes style sheets of its own into the document (`<style>`). A browser lets it only where the
+    * document's content security policy says so, and the one that Remote makes up does then.
+    */
+  def withInlineStyles: IslandCode = new IslandCode(name, program, styles, beside, hasInlineStyles = true)
 
   /** What the head of a page with such an island has, for `island` and `islandInput`. */
   def entries(using AbstractComponent): Seq[HeadEntry] = {

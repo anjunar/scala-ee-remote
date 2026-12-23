@@ -56,8 +56,10 @@ object EmberInput {
 
   private[ember] final val TagName = "ember-document"
 
-  /** The editor's program and its style sheet, for `RemoteSettings.addIslands`. */
-  val code: IslandCode = IslandCode("ember", getClass, "ember.js", "ember.css")
+  /** The editor's program and its style sheet, for `RemoteSettings.addIslands`. What is chosen in a document, its cells
+    * and its marks, Ember shows with style sheets that it writes itself.
+    */
+  val code: IslandCode = IslandCode("ember", getClass, "ember.js", "ember.css").withInlineStyles
 
   /** The document in the member that `selector` names. */
   inline def emberInput[M, V](using form: Formular[M])(inline selector: M => ReadOnlyProperty[V])(

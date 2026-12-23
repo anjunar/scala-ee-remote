@@ -13,14 +13,14 @@ class EmberSuite extends FunSuite {
 
   private def open(path: String): Visitor#Line = {
     val browser = new Visitor(server.address)
-    browser.open(path, browser.start("/open"))
+    browser.open(path, browser.start("/editors"))
   }
 
   private def edit(line: Visitor#Line, json: String): Unit =
     line.say(line.edit("text", "\"" + json.replace("\\", "\\\\").replace("\"", "\\\"") + "\"", isText = false))
 
   test("the server gives out the editor and its style sheet") {
-    val line   = open("/open/document?key=files")
+    val line   = open("/editors/document?key=files")
     val batch  = line.expect("[")
     assert(batch.contains("\"ember-document\"") && batch.contains("\"label\",\"The offer\"") && batch.contains("\"/pictures\""), batch)
     val script = "\"(/_remote/ember-[0-9a-f]{16}\\.js)\"".r.findFirstMatchIn(batch).get.group(1)
@@ -36,7 +36,7 @@ class EmberSuite extends FunSuite {
 
   test("what the browser sends is a document or is refused") {
     val document = TestDocuments.example("Straße <b>")
-    val line     = open("/open/document?key=saved")
+    val line     = open("/editors/document?key=saved")
     line.expectBatch("\"text\"")
     edit(line, document)
     line.expectBatch(s"\"${document.length}\"")

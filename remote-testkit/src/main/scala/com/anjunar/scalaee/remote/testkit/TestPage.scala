@@ -4,7 +4,7 @@ import com.anjunar.scalaee.http.testing.{TestRequest, TestResponse}
 import com.anjunar.scalaee.remote.internal.{PageFiles, RemoteHandshake, RemoteLine, RemoteWord}
 import com.anjunar.scalaee.ui.browser.HostElement
 import com.anjunar.scalaee.ui.html.HeadEntry
-import com.anjunar.scalaee.ui.remote.PageFrame
+import com.anjunar.scalaee.ui.remote.{LivePage, PageFrame}
 import com.anjunar.scalaee.ui.remote.testkit.{Screen, ScreenElement, ScreenException}
 import com.anjunar.scalaee.websocket.{CloseReason, Session}
 
@@ -287,7 +287,7 @@ final class TestPage private[testkit] (browser: TestBrowser, application: String
   }
 
   /** The browser goes where the user has clicked, away from the page. */
-  private def follow(): Unit = shown.takeFollowed().foreach { address =>
+  private def follow(): Unit = shown.takeFollowed().map(LivePage.written).foreach { address =>
     if (line != null) line.nn.say(RemoteWord.Bye)
     entries = entries.take(entry + 1) :+ address
     entry += 1

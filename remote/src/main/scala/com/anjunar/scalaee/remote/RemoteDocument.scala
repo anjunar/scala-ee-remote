@@ -4,8 +4,9 @@ import com.anjunar.scalaee.remote.internal.Markup.escape
 import com.anjunar.scalaee.servlet.http.HttpServletRequest
 
 /** The document a browser gets before the page (docs/ARCHITECTURE.md 4.3). An application that writes its own puts `head`
-  * into its head and `body` where the page goes. Neither has a script or a style of its own in the text, so that a content
-  * security policy of `script-src 'self'; style-src 'self'` holds.
+  * into its head and `body` where the page goes. Neither has a script or a style of its own in the text, and neither may
+  * what the application writes: the document goes out with a policy that a browser refuses them by
+  * (`RemoteSettings.contentSecurityPolicy`).
   */
 final class RemoteDocument private[remote] (
     val request: HttpServletRequest,

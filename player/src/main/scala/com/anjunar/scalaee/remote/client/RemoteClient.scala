@@ -307,9 +307,12 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
     before.nn.view.suspend()
     if (isLost) before.nn.view.keepNothing()
     place = host.insertBefore(dom.document.createElement("div"), before.nn.place).asInstanceOf[dom.Element]
-    place.setAttribute("style", "display: none")
+    show(place, "none")
     view = new LivePageView(place, around)
   }
+
+  // Not as an attribute, which a content security policy refuses.
+  private def show(place: dom.Element, display: String): Unit = place.asInstanceOf[dom.HTMLElement].style.display = display
 
   private def drop(shown: Shown): Unit = {
     shown.view.close()
@@ -327,7 +330,7 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
   private def swap(next: Handover): Unit = {
     dom.window.clearTimeout(swapping)
     swapping = 0
-    place.removeAttribute("style")
+    show(place, "")
     drop(before.nn)
     before = null
     handover = next

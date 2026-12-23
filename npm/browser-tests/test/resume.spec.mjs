@@ -1,4 +1,4 @@
-import { test as base, expect } from '@playwright/test';
+import { test as base, expect } from '../strict.mjs';
 import { network } from '../network.mjs';
 import { startServer } from '../server.mjs';
 

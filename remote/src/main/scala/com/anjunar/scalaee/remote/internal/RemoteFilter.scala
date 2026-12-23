@@ -95,6 +95,7 @@ private[remote] final class RemoteFilter extends HttpFilter {
     else {
       response.contentType = "application/json"
       response.setHeader("Cache-Control", "no-store")
+      response.setHeader("X-Content-Type-Options", "nosniff")
       response.writer.write(pages.start(request, owner))
     }
 
@@ -105,7 +106,7 @@ private[remote] final class RemoteFilter extends HttpFilter {
     val caller = new RemoteHandshake.Caller(pages, owner, new PageHttpRequest.Arrival(request), pages.settings.scopes.arrive(request))
     val taker  = RemoteHandshake.taker.get
     if (taker != null) {
-      taker.nn(caller)
+      taker(caller)
       response.status = HttpServletResponse.SC_NO_CONTENT
     } else {
       RemoteHandshake.caller.set(caller)

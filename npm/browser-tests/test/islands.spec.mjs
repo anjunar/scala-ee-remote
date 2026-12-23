@@ -1,4 +1,4 @@
-import { test as base, expect } from '@playwright/test';
+import { test as base, expect } from '../strict.mjs';
 import { network } from '../network.mjs';
 import { startServer } from '../server.mjs';
 
@@ -65,7 +65,7 @@ test('a very long text goes in parts over a slow line, and nobody loses patience
 test('what is longer than the application takes ends the page, and stays to be copied', async ({ page, net }, info) => {
   await open(page, net.address, `key=${freshKey(info)}`);
   await paste(page, 'x'.repeat(4.5 * 1024 * 1024));
-  await isState(page, 'over');
+  await isState(page, 'over', { timeout: 15000 });
   await expect(host(page)).toHaveAttribute('data-remote-reason', 'large');
   await expect(notice(page)).toContainText('too long');
   expect(await note(page).evaluate(area => area.value.length)).toBeGreaterThan(4 * 1024 * 1024);

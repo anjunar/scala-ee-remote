@@ -1,4 +1,4 @@
-import { test as base, expect } from '@playwright/test';
+import { test as base, expect } from '../strict.mjs';
 import { network } from '../network.mjs';
 
 // Windows that the user moves, and what is edited in place (remote-tests TestTables). 100 ms there and back.
@@ -147,4 +147,20 @@ test('the keys of a calendar take the focus into the next month', async ({ page,
   await expect.poll(focused).toBe('2027-01-01');
   await page.keyboard.press('PageDown');
   await expect.poll(focused).toBe('2027-02-01');
+});
+
+test('a window is where it belongs in a viewport that a style sheet has taken the position from', async ({ page, net }) => {
+  await open(page, net, 'windows');
+  const place = async position => {
+    await page.locator('.scalajs-ui-viewport').evaluate((it, position) => { it.style.position = position; it.style.marginTop = '80px'; }, position);
+    await page.locator('#open').click();
+    const window_ = page.locator('.ui-window');
+    await expect(window_).toBeVisible();
+    const at = await box(window_);
+    await page.getByRole('button', { name: 'close' }).click();
+    await expect(window_).toHaveCount(0);
+    return at;
+  };
+  const there = await place('relative');
+  expect(await place('static')).toEqual(there);
 });

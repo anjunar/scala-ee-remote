@@ -6,6 +6,7 @@ import com.anjunar.scalaee.remote.{PageRequest, Remote, RemotePages, RemoteSetti
 import com.anjunar.scalaee.servlet.container.{DeploymentInfo, Servlets, Source}
 import com.anjunar.scalaee.servlet.testkit.{ServletTestKit, TestClient, TestServer}
 import com.anjunar.scalaee.ui.component.AbstractComponent
+import com.anjunar.scalaee.ui.remote.LivePage
 
 import java.util.concurrent.ConcurrentLinkedQueue
 
@@ -98,7 +99,7 @@ final class TestBrowser private[testkit] (private[testkit] val site: TestSite, p
   def open(address: String = "/"): TestPage = openPage(address, endsSite = false)
 
   private[testkit] def openPage(address: String, endsSite: Boolean): TestPage = {
-    var at       = address
+    var at       = LivePage.written(address)
     var response = get(at)
     var left     = 10
     while (response.status >= 300 && response.status < 400 && left > 0) {
@@ -118,7 +119,7 @@ final class TestBrowser private[testkit] (private[testkit] val site: TestSite, p
     * need not be a document.
     */
   def openView(address: String, application: String = "app"): TestPage = {
-    val page = new TestPage(this, application, address, false)
+    val page = new TestPage(this, application, LivePage.written(address), false)
     page.begin(start(application))
     page
   }

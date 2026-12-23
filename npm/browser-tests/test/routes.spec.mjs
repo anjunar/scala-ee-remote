@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../strict.mjs';
 
 // The address, the history, scrolling and the head of a page on the server (docs/ARCHITECTURE.md 6.6; TestRoutes), with
 // the window to itself and within an application of the browser's that has a router (Shell).
@@ -167,7 +167,7 @@ for (const [where, base] of [['in its own window', '/open/routes'], ['within an 
 
 test('an application whose content scrolls and not the window', async ({ page }) => {
   await open(page, '/shell/routes/list');
-  await page.addStyleTag({ content: '#shell-content { height: 300px; overflow: auto; }' });
+  await page.locator('#shell-content').evaluate(content => { content.style.height = '300px'; content.style.overflow = 'auto'; });
   const inner = () => page.evaluate(() => Math.round(document.getElementById('shell-content').scrollTop));
   await page.locator('#row-150').scrollIntoViewIfNeeded();
   const before = await inner();

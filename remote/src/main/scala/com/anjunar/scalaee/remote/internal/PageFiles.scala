@@ -24,6 +24,7 @@ private[remote] final class PageFiles(page: PageFiles.Page, pages: RemotePages, 
   private val offers   = mutable.LinkedHashMap.empty[String, Offer] // all four under this object's lock
   private val kept     = mutable.LinkedHashMap.empty[UploadedFile, FileUpload]
   private var held     = 0L
+  private var count    = 0
   private var isClosed = false
   private val uploads  = new ConcurrentHashMap[String, FileUpload]
   private val running  = new AtomicInteger
@@ -54,6 +55,7 @@ private[remote] final class PageFiles(page: PageFiles.Page, pages: RemotePages, 
     synchronized(offers.get(name)) match {
       case None                                    => response.sendError(HttpServletResponse.SC_NOT_FOUND)
       case Some(offer) if request.method != "GET" => response.sendError(HttpServletResponse.SC_METHOD_NOT_ALLOWED)
+      case Some(offer) if !offer.isRunning.compareAndSet(false, true) => response.sendError(HttpServletResponse.SC_CONFLICT)
       case Some(offer) =>
         response.contentType = offer.contentType
         response.setHeader("Content-Disposition", disposition(offer.name))
@@ -73,7 +75,7 @@ private[remote] final class PageFiles(page: PageFiles.Page, pages: RemotePages, 
             if (response.isCommitted) throw error
             response.reset()
             response.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR)
-        }
+        } finally offer.isRunning.set(false)
     }
 
   // --- from the user ----------------------------------------------------------------------------------------------------
@@ -130,12 +132,18 @@ private[remote] final class PageFiles(page: PageFiles.Page, pages: RemotePages, 
   }
 
   private def reserve(size: Long): Boolean = synchronized {
-    val fits = !isClosed && held + size <= settings.maxFilesSize
-    if (fits) held += size
+    val fits = !isClosed && held + size <= settings.maxFilesSize && count < MostFiles
+    if (fits) {
+      held += size
+      count += 1
+    }
     fits
   }
 
-  private def release(size: Long): Unit = synchronized { held -= size }
+  private def release(size: Long): Unit = synchronized {
+    held -= size
+    count -= 1
+  }
 
   private def receive(upload: FileUpload, name: String, kind: String, size: Long, request: HttpServletRequest): Unit = {
     val path      = Files.createTempFile(settings.directory.getOrElse(Path.of(System.getProperty("java.io.tmpdir"))), "scala-ee-remote-", ".upload")
@@ -185,7 +193,7 @@ private[remote] final class PageFiles(page: PageFiles.Page, pages: RemotePages, 
     } else page.run(if (uploads.containsValue(upload)) upload.take(file) else discard(file))
   }
 
-  private def released(file: UploadedFile): Unit = synchronized { if (kept.remove(file).nonEmpty) held -= file.size }
+  private def released(file: UploadedFile): Unit = synchronized { if (kept.remove(file).nonEmpty) release(file.size) }
 
   // --- the end ----------------------------------------------------------------------------------------------------------
 
@@ -224,6 +232,9 @@ private[remote] object PageFiles {
   /** The files a page may offer at the same time: more are not on their way to anybody. */
   final val MostOffers = 20
 
+  /** The files of its user's that a page has at the same time, however small they are. */
+  final val MostFiles = 1000
+
   /** How long a file is there for a browser that does not come for it, in nanoseconds. */
   final val OfferedFor = 5L * 60 * 1000000000L
 
@@ -231,7 +242,8 @@ private[remote] object PageFiles {
   final val TellEvery = 200L * 1000000L
 
   private final class Offer(val name: String, val contentType: String, val length: Option[Long], val write: OutputStream => Unit) {
-    val since: Long = System.nanoTime()
+    val since: Long              = System.nanoTime()
+    val isRunning: AtomicBoolean = new AtomicBoolean // for one request at a time, since what writes it may be a long export
   }
 
   /** Knows whether it was the browser that broke. */

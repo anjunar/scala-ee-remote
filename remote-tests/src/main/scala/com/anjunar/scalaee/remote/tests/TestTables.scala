@@ -25,7 +25,7 @@ import scala.concurrent.{ExecutionContext, Promise}
 object TestTables {
 
   // What of an application's style sheet the controls need to be where they belong.
-  private val Styles =
+  private[tests] val Styles =
     """body { margin: 8px; font: 14px/20px sans-serif }
       |.ui-table-view { display: flex; flex-direction: column; box-sizing: border-box; height: 400px; width: 640px; max-width: 100% }
       |#box { height: 400px }
@@ -37,16 +37,15 @@ object TestTables {
       |.ui-table-view:focus .ui-table-row-focused { outline: 2px solid #06c; outline-offset: -2px }
       |.scalajs-ui-viewport { position: relative; min-height: 700px }
       |.scalajs-ui-viewport-overlay { position: fixed; background: #fff; border: 1px solid #888; box-sizing: border-box }
-      |.ui-window { display: flex; flex-direction: column; background: #fff; border: 1px solid #888; box-sizing: border-box }
+      |.ui-window { display: flex; flex-direction: column; background: #fff; border: 1px solid #888; box-sizing: border-box; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px) }
       |.ui-window.is-hidden { display: none }
       |.ui-window__surface { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0 }
-      |.ui-window__header { display: flex; flex: 0 0 38px; justify-content: space-between; cursor: move; touch-action: none; background: #eee }
+      |.ui-window__header { display: flex; flex: 0 0 38px; justify-content: space-between; cursor: move; background: #eee }
       |.ui-window__container { flex: 1 1 auto; overflow: auto }
       |.ui-window__handle--se { position: absolute; right: -12px; bottom: -12px; width: 12px; height: 12px }
       |""".stripMargin
 
   private def page(content: AbstractComponent ?=> Unit): AbstractComponent = new TestPages.Tag("main")({
-    tag("style") { text(Styles) {} }
     val _ = Viewport.viewport { content }
   })
 

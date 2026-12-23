@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../strict.mjs';
 
 // Pages of somebody who is signed in, and an HTTP session that ends (docs/ARCHITECTURE.md 7.2).
 const server = 'http://127.0.0.1:4193';
