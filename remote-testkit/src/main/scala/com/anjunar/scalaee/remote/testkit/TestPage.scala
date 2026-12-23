@@ -27,8 +27,12 @@ import scala.concurrent.duration.*
   * [[failing]].
   *
   * One thread uses a page.
+  *
+  * @param document
+  *   what the server has answered for the page's address, before the page: its status, its headers and its HTML, as a
+  *   search engine gets them. A page that is shown within another has none ([[TestBrowser.openView]]).
   */
-final class TestPage private[testkit] (browser: TestBrowser, application: String, opened: String, endsSite: Boolean) {
+final class TestPage private[testkit] (browser: TestBrowser, application: String, opened: String, endsSite: Boolean, val document: Option[TestResponse]) {
   import TestPage.*
 
   private val pages                       = browser.site.pages(application)

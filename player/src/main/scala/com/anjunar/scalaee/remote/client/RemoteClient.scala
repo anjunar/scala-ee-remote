@@ -14,10 +14,12 @@ import scala.scalajs.js
   * A page that the server has no more, after a restart or because nobody has used it for long, is built again there with
   * what the browser has kept of it. What was shown stays until the new page can take its place (6.7).
   *
+  * If the server has written the page's document into `host`, that is what is shown, until the page takes it over (6.8).
+  *
   * On `host` the attribute `data-remote-state` says how it stands: `connecting`, `connected`, `lost` while it tries to
   * come back, `parked` when the server has let it go until the user is back, `over` when it does not try any more.
   */
-final class RemoteClient private (host: dom.Element, again: String, around: Place) {
+final class RemoteClient private (host: dom.Element, again: String, around: Place, document: RemoteClient.Start | Null) {
   import RemoteClient.*
 
   private var start: Start | Null          = null
@@ -38,7 +40,13 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
   private var telling = 0
   private var asking  = 0
 
-  private var place  = host.appendChild(dom.document.createElement("div")).asInstanceOf[dom.Element]
+  // The page's document, while the page is not there yet.
+  private var served: Served | Null = {
+    val written = if (document == null) null else Served.in(host)
+    if (written == null) null else new Served(written, document.nn.length, document.nn.language, () => ())
+  }
+
+  private var place  = if (served == null) host.appendChild(dom.document.createElement("div")).asInstanceOf[dom.Element] else served.nn.place
   private val notice = new Notice(host)
   private var view   = new LivePageView(place, around)
 
@@ -57,7 +65,7 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
 
   private val uploads   = new Uploads(() => notice.show(text("failed"), null, FailureShown))
   private val listeners = new Listeners
-  listeners.add(host, "change")(event => if (!isOver) uploads.take(event.target.asInstanceOf[js.Dynamic]))
+  listeners.add(host, "change")(event => if (!isOver && served == null) uploads.take(event.target.asInstanceOf[js.Dynamic]))
   listeners.add(dom.window, "online offline")(_ => if (!isParked) wake())
   listeners.add(dom.document, "visibilitychange") { _ =>
     if (isWelcome) say(if (dom.document.hidden) RemoteWord.Hidden else RemoteWord.Visible)
@@ -151,12 +159,13 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
     // One after the other: a list from its elements brings a good part of the collections along.
     var values = ("window", window.innerWidth.toInt.toString + "x" + window.innerHeight.toInt) :: Nil
     values ::= ("zone", if (js.isUndefined(zone)) "" else zone.toString)
-    values ::= ("language", if (lang.isEmpty) window.navigator.language else lang)
+    values ::= ("language", if (served != null) served.nn.language else if (lang.isEmpty) window.navigator.language else lang)
     values ::= ("address", around.address)
     values ::= ("ticket", start.nn.ticket)
     values ::= ("version", Version)
     if (dom.document.hidden) values ::= ("hidden", "yes")
     if (left.nonEmpty) values ::= ("state", left)
+    if (served != null && before == null) values ::= ("served", served.nn.length.toString)
     if (page.nonEmpty) {
       values ::= ("applied", view.applied.toString)
       values ::= ("page", page)
@@ -237,6 +246,7 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
     if (telling == 0) telling = later(TellAfter) {
       state("lost")
       view.suspend()
+      if (served != null) served.nn.suspend()
       notice.show(text("lost"), null)
     }
     // At once, and then less and less often; not all browsers of a server that comes back at the same moment.
@@ -279,7 +289,11 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
     dom.window.clearTimeout(telling)
     telling = 0
     isWelcome = true
-    if (before == null) stand()
+    if (served != null) {
+      served.nn.resume()
+      notice.hide()
+      state("connecting")
+    } else if (before == null) stand()
     view.connect(say)
   }
 
@@ -302,10 +316,14 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
 
   /** The server has built the page again: it comes into another place, which is not shown yet. */
   private def renew(isLost: Boolean): Unit = {
+    setAside()
+    if (isLost) before.nn.view.keepNothing()
+  }
+
+  private def setAside(): Unit = {
     if (before == null) before = new Shown(place, view) else drop(new Shown(place, view))
     handover = null
     before.nn.view.suspend()
-    if (isLost) before.nn.view.keepNothing()
     place = host.insertBefore(dom.document.createElement("div"), before.nn.place).asInstanceOf[dom.Element]
     show(place, "none")
     view = new LivePageView(place, around)
@@ -330,13 +348,16 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
   private def swap(next: Handover): Unit = {
     dom.window.clearTimeout(swapping)
     swapping = 0
+    val document = served
+    val entered  = if (document == null) null else document.entered
     show(place, "")
     drop(before.nn)
     before = null
+    served = null
     handover = next
     handoverUntil = js.Date.now() + GivenWithin
     if (isWelcome) stand()
-    give()
+    if (document == null) give() else document.give(place, entered.nn, uploads)(give())
   }
 
   private def give(): Unit = {
@@ -346,13 +367,33 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
 
   private def show(batch: String): Unit =
     try {
-      view.receive(batch)
+      if (served != null && before == null) adopt(batch) else view.receive(batch)
       settle()
     } catch {
       case error: Throwable =>
         dom.console.error("A batch of the page's could not be shown.", error.asInstanceOf[js.Any])
         end(RemoteWord.Broken)
     }
+
+  /** The page's first batch. It takes the document over, or has too little for that yet: then it goes on beside it, as a page
+    * that is built again.
+    */
+  private def adopt(batch: String): Unit = {
+    val document = served.nn
+    val entered  = document.entered
+    val adoption = new Adoption(place, batch, entered)
+    if (adoption.fits(document.length)) {
+      adoption.play(view)
+      served = null
+      stand()
+      document.give(place, entered, uploads)(())
+    } else {
+      view.disconnect()
+      setAside()
+      view.connect(say)
+      view.receive(batch)
+    }
+  }
 
   private def part(reason: String): Unit = reason match {
     case RemoteWord.Ticket =>
@@ -383,6 +424,7 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
       before = null
     }
     view.suspend()
+    if (served != null) served.nn.suspend()
     state("over")
     host.setAttribute("data-remote-reason", reason)
     val about = reason match {
@@ -429,6 +471,7 @@ final class RemoteClient private (host: dom.Element, again: String, around: Plac
     dom.window.clearTimeout(swapping)
     dom.window.clearInterval(ticking)
     if (before != null) before.nn.view.close()
+    if (served != null) served.nn.close()
     listeners.close()
     uploads.close()
     around.close()
@@ -444,7 +487,7 @@ object RemoteClient {
     */
   def open(host: dom.Element, json: String): RemoteClient = {
     val start  = js.JSON.parse(json).asInstanceOf[Start]
-    val client = new RemoteClient(host, start.again, new WindowPlace)
+    val client = new RemoteClient(host, start.again, new WindowPlace(start.title, start.attributes, start.language), start)
     client.begin(start)
     client
   }
@@ -455,7 +498,7 @@ object RemoteClient {
   def ask(host: dom.Element, start: String, address: String = ""): RemoteClient = ask(host, start, new Place(address))
 
   private[client] def ask(host: dom.Element, start: String, around: Place): RemoteClient = {
-    val client = new RemoteClient(host, start, around)
+    val client = new RemoteClient(host, start, around, null)
     client.begin(null)
     client
   }
@@ -475,7 +518,7 @@ object RemoteClient {
       if (text == null) "" else text
     } catch { case _: Throwable => "" }
 
-  private trait Start extends js.Object {
+  private[client] trait Start extends js.Object {
     val socket: String
     val again: String
     val alive: String
@@ -485,6 +528,12 @@ object RemoteClient {
     val latency: Int
     val most: Int
     val texts: js.Object
+
+    // With a document only: what it shows, and what in it is the page's.
+    val language: String
+    val length: Int
+    val title: js.UndefOr[String]
+    val attributes: js.UndefOr[String]
   }
 
   private val Version = s"${RemoteVersion.Connection}.${LivePageView.Version}"

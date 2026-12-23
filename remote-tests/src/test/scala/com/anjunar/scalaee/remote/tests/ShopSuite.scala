@@ -25,20 +25,21 @@ class ShopSuite extends FunSuite {
     first.expectBatch("ada en /shop/new")
     val visit  = OneVisit.numbers.get
     val second = ada.open("/shop")
-    second.expectBatch(s"\"${visit + 1}\"")
+    // Its document was written in a request of its own, and is over.
+    second.expectBatch(s"\"${visit + 2}\"")
     // The same request in the next turn, the session's bean in both pages.
     first.click("click")
     first.expectBatch("\"1\"")
     first.click("click")
     first.expectBatch("\"2\"")
     first.click("later")
-    first.expectBatch(s"later $visit 2")
+    first.expectBatch(s"later $visit 4") // two pages and their documents
     first.click("ask")
     first.expectBatch(s"asked ada $visit")
     val bob = visitor("bob").open("/shop")
     bob.expectBatch("bob en /shop")
     bob.click("later")
-    bob.expectBatch(s"later ${visit + 2} 1")
+    bob.expectBatch(s"later ${visit + 4} 2")
     // The request ends with the page.
     val ended = Shop.ended.get
     first.say("bye")

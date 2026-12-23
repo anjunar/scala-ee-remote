@@ -1,7 +1,7 @@
 package com.anjunar.scalaee.remote.client
 
 import com.anjunar.scalaee.ui.browser.HostElement
-import com.anjunar.scalaee.ui.html.HeadEntry
+import com.anjunar.scalaee.ui.html.{HeadEntry, HeadSink}
 import com.anjunar.scalaee.ui.remote.PageFrame
 import org.scalajs.dom
 
@@ -12,8 +12,15 @@ import scala.scalajs.js
   *
   * With each entry of the history is a name, under which its place on the page is kept, and the address of the entry it
   * was made from.
+  *
+  * @param title
+  *   the document's title without the page's, if that one is shown
+  * @param attributes
+  *   the names of the attributes that the `<html>` element has from the page, with a space between two
+  * @param language
+  *   the document's language without the page's
   */
-private[client] final class WindowPlace extends Place(WindowPlace.shownAddress) {
+private[client] final class WindowPlace(title: js.UndefOr[String], attributes: js.UndefOr[String], language: String) extends Place(WindowPlace.shownAddress) {
   import WindowPlace.*
 
   private val window    = dom.window
@@ -98,14 +105,28 @@ private[client] final class WindowPlace extends Place(WindowPlace.shownAddress) 
 
   // --- the document -----------------------------------------------------------------------------------------------------
 
-  private val title                        = dom.document.title
-  private var shownEntries                 = List.empty[(String, dom.Element)]
-  private var before                       = List.empty[(String, String | Null)] // the `<html>` element's own attributes
-  private val html                         = dom.document.documentElement
+  private val ownTitle     = title.getOrElse(dom.document.title)
+  private var shownEntries = List.empty[(String, dom.Element)]
+  private var before       = List.empty[(String, String | Null)] // the `<html>` element's own attributes
+  private val html         = dom.document.documentElement
+
+  // The server has written into the document what the page wants there.
+  locally {
+    val entries = dom.document.head.querySelectorAll(s"[${HeadSink.Marker}]")
+    var index   = 0
+    while (index < entries.length) {
+      val element = entries.item(index).asInstanceOf[dom.Element]
+      shownEntries ::= (element.getAttribute(HeadSink.Marker), element)
+      index += 1
+    }
+    if (attributes.isDefined) attributes.get.asInstanceOf[js.Dynamic].split(" ").asInstanceOf[js.Array[String]].foreach { name =>
+      before ::= (name, if (name == "lang") language else null)
+    }
+  }
 
   override def describe(entries: List[HeadEntry], attributes: List[(String, String)]): Unit = {
     var next  = List.empty[(String, dom.Element)]
-    var named = title
+    var named = ownTitle
     entries.foreach { entry =>
       if (entry.tagName == "title") named = if (entry.text.isEmpty) "" else entry.text.get
       else {

@@ -71,11 +71,11 @@ final class RemotePages private[remote] (
   }
 
   /** What the player needs to know before it can say hello. */
-  private[remote] def start(request: HttpServletRequest, owner: Owner): String = {
+  private[remote] def start(request: HttpServletRequest, owner: Owner, more: (String, String | Int)*): String = {
     val texts = settings.texts(language(request))
     // A session that ends by itself is asked for three times in its life at least.
     val session = request.getSession(false).fold(0)(_.maxInactiveInterval)
-    Markup.json(
+    Markup.json((Seq[(String, String | Int | Map[String, String])](
       "socket"  -> s"${request.contextPath}${RemoteFilter.Prefix}/${settings.name}/socket",
       "again"   -> s"${request.contextPath}${RemoteFilter.Prefix}/${settings.name}/start",
       "alive"   -> s"${request.contextPath}${RemoteFilter.Prefix}/${settings.name}/alive",
@@ -88,7 +88,7 @@ final class RemotePages private[remote] (
         "lost" -> texts.lost, "failed" -> texts.failed, "gone" -> texts.gone, "broken" -> texts.broken, "login" -> texts.login,
         "limit" -> texts.limit, "large" -> texts.large, "reload" -> texts.reload, "lostEntries" -> texts.lostEntries, "openEntries" -> texts.openEntries
       )
-    )
+    ) ++ more)*)
   }
 
   /** The first of the languages the player speaks that the browser wants. */

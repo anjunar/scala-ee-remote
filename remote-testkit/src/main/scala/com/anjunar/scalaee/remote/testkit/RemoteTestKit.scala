@@ -25,8 +25,8 @@ import java.util.concurrent.ConcurrentLinkedQueue
   */
 object RemoteTestKit {
 
-  /** A component as the only page of an application. */
-  def open(content: => AbstractComponent): TestPage = open(RemoteSettings().setAnonymous(true))(_ => content)
+  /** A component as the only page of an application, which is built once and has no document of its own (`RemoteSettings.htmlFirst`). */
+  def open(content: => AbstractComponent): TestPage = open(RemoteSettings().setAnonymous(true).setHtmlFirst(false))(_ => content)
 
   /** An application of its own with one page open, which ends with it. */
   def open(settings: RemoteSettings, address: String = "/")(content: PageRequest => AbstractComponent): TestPage = {
@@ -95,7 +95,9 @@ final class TestBrowser private[testkit] (private[testkit] val site: TestSite, p
   def post(address: String, body: String, contentType: String = "application/x-www-form-urlencoded", headers: (String, String)*): TestResponse =
     client.post(address, body, contentType, headers*)
 
-  /** Gets the document at this address, following where it is sent, and opens the page in it. */
+  /** Gets the document at this address, following where it is sent, and opens the page in it. What the document says is in
+    * `TestPage.document`, also for a page that the server answers with another status than 200.
+    */
   def open(address: String = "/"): TestPage = openPage(address, endsSite = false)
 
   private[testkit] def openPage(address: String, endsSite: Boolean): TestPage = {
@@ -108,9 +110,9 @@ final class TestBrowser private[testkit] (private[testkit] val site: TestSite, p
       left -= 1
     }
     val start = """data-remote="([^"]*)"""".r.findFirstMatchIn(response.text).map(_.group(1).nn.replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">").replace("&#39;", "'").replace("&amp;", "&"))
-    if (response.status != 200 || start.isEmpty)
+    if (start.isEmpty)
       throw new AssertionError(s"There is no remote page at $at: the server answers ${response.status}, ${response.text.take(500)}")
-    val page = new TestPage(this, TestBrowser.application(start.get), at, endsSite)
+    val page = new TestPage(this, TestBrowser.application(start.get), at, endsSite, Some(response))
     page.begin(start.get)
     page
   }
@@ -119,7 +121,7 @@ final class TestBrowser private[testkit] (private[testkit] val site: TestSite, p
     * need not be a document.
     */
   def openView(address: String, application: String = "app"): TestPage = {
-    val page = new TestPage(this, application, LivePage.written(address), false)
+    val page = new TestPage(this, application, LivePage.written(address), false, None)
     page.begin(start(application))
     page
   }

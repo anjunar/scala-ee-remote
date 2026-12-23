@@ -3,10 +3,12 @@ package com.anjunar.scalaee.remote.internal
 import com.anjunar.scalaee.property.Subscription
 import com.anjunar.scalaee.remote.{IslandCode, PageRequest, Remote, RemoteFiles, RemotePages, RemoteScope}
 import com.anjunar.scalaee.servlet.http.{HttpServletRequest, HttpServletResponse}
-import com.anjunar.scalaee.ui.component.UiErrorHandler
+import com.anjunar.scalaee.ui.component.{AbstractComponent, UiErrorHandler}
+import com.anjunar.scalaee.ui.document.DocumentRender
 import com.anjunar.scalaee.ui.forms.FormMemory
 import com.anjunar.scalaee.ui.memory.PageMemory
 import com.anjunar.scalaee.ui.remote.{LivePage, RemoteProtocolException}
+import com.anjunar.scalaee.ui.router.Router
 
 import java.util.concurrent.{CountDownLatch, Semaphore, TimeUnit}
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
@@ -26,7 +28,7 @@ private[remote] final class RemotePage(
     scope: RemoteScope,
     pages: RemotePages,
     before: RemotePage.Before
-) {
+) extends PageHost {
   import RemotePage.*
 
   private val settings                        = pages.settings
@@ -59,7 +61,7 @@ private[remote] final class RemotePage(
   )
 
   private val live: LivePage =
-    new LivePage(settings.i18n(request), errors, request.address, scope.environment, () => keeper.settled(), settings.maxMessageSize)
+    new LivePage(settings.i18n(request), errors, request.address, scope.environment, () => { keeper.settled(); look() }, settings.maxMessageSize)
 
   private val memory = new PageMemory(before.entries, before.isTold)
   private val keeper =
@@ -74,10 +76,26 @@ private[remote] final class RemotePage(
 
   override def toString: String = s"The page ${PageRequest.path(request.address)} of the application '${settings.name}'"
 
-  def open(line: RemoteLine): Unit = run {
-    attach(line, 0)
+  /** Builds the page for this connection. A browser that shows its document gets the page when it is there as well: what it
+    * shows would be replaced by a page that loads otherwise.
+    */
+  def open(line: RemoteLine): Unit = {
+    if (before.served.nonEmpty) awaited = line
+    run {
+      if (before.served.isEmpty) attach(line, 0)
+      build()
+      if (before.served.nonEmpty) {
+        begun = System.nanoTime()
+        Seq(ShowsWithin, LoadsWithin).foreach { within => val _ = live.environment.dispatcher.schedule(within)(()) }
+      }
+      if (memory.unclaimed.nonEmpty) { val _ = live.environment.dispatcher.schedule(AskedWithin)(guarded(tellUnclaimed())) }
+    }
+  }
+
+  private def build(): Unit =
     live.open {
       val content = pages.content(request)
+      component = content
       scope.provide(content)
       RemoteFiles.FilesContext.provide(files)(using content)
       Remote.PageContext.provide(this)(using content)
@@ -86,7 +104,32 @@ private[remote] final class RemotePage(
       FormMemory.context.provide(pages.forms)(using content)
       content
     }
-    if (memory.unclaimed.nonEmpty) { val _ = live.environment.dispatcher.schedule(AskedWithin)(guarded(tellUnclaimed())) }
+
+  // The connection of a browser that shows the page's document, until the page shows as much (4.6). In the page's turn.
+  @volatile private var awaited: RemoteLine | Null = null
+  private var component: AbstractComponent | Null  = null
+  private var begun                                = 0L // when the page was built
+  private var loaded                               = 0L // when nothing was on its way any more that the page has asked for
+  private val working                              = new AtomicInteger
+
+  /** At the end of a turn, whether the page has got so far that its browser can have it. */
+  private def look(): Unit = if (awaited != null && begun != 0 && !isEnded.get) {
+    val now     = System.nanoTime()
+    val loading = working.get > 0 || DocumentRender.find(component.nn) { case router: Router => router.loading.get }.contains(true)
+    if (!loading && loaded == 0) loaded = now
+    // What a list shows, for one, can depend on what only the browser knows. It does not wait long for that.
+    val isThere = !loading && (now - loaded >= ShowsWithin.toNanos || DocumentRender.lengthOf(component.nn) * 10L >= before.served.get * 9L)
+    if (isThere || now - begun >= LoadsWithin.toNanos) {
+      val line = awaited.nn
+      awaited = null
+      component = null
+      run(attach(line, 0))
+    }
+  }
+
+  def work(): Subscription = {
+    working.incrementAndGet()
+    Subscription.onClose { val _ = working.decrementAndGet() }
   }
 
   /** What the user entered is there, and the page does not show where: a window that is not open any more, for one. */
@@ -98,11 +141,13 @@ private[remote] final class RemotePage(
     if (to != null) to.send(word.text)
   }
 
-  /** The page goes on although nobody uses it, until the subscription is closed. */
   def keepOpen(): Subscription = {
     keptOpen.incrementAndGet()
     Subscription.onClose { val _ = keptOpen.decrementAndGet() }
   }
+
+  /** The browser has had its answer. */
+  def status(code: Int): Subscription = Subscription.empty
 
   /** The browser has hidden the page, behind another tab for one, or shows it again. */
   def hide(isHidden: Boolean): Unit = {
@@ -175,7 +220,7 @@ private[remote] final class RemotePage(
   def end(reason: String): Unit =
     if (isEnded.compareAndSet(false, true)) {
       pages.remove(this)
-      val last = line
+      val last = if (line != null) line else awaited
       if (last != null) last.goodbye(reason)
       // Waits for the turn that a handler may have for long.
       val _ = Thread.ofVirtual().name("scala-ee-remote-end").start { () =>
@@ -273,8 +318,9 @@ private[remote] object RemotePage {
     * @param lost     `RemoteWord.AllOfIt` if that is of no use any more, `RemoteWord.SomeOfIt` if it is not all there was
     * @param isTold   whether the user is told what is back: not where the browser has shown the page before all the time
     * @param isHidden whether the browser shows the page behind something else
+    * @param served   how many characters the document has that the browser shows meanwhile, if it is one with the page in it
     */
-  final case class Before(entries: Seq[(String, String)], isKept: Boolean, lost: String, isTold: Boolean, isHidden: Boolean)
+  final case class Before(entries: Seq[(String, String)], isKept: Boolean, lost: String, isTold: Boolean, isHidden: Boolean, served: Option[Int] = None)
 
   /** The characters that may wait for the page's thread. */
   final val MaxWaiting = 1024 * 1024
@@ -283,6 +329,12 @@ private[remote] object RemotePage {
   final val FailureInterval = 1000000000L
 
   final val StackDepth = 24
+
+  /** How long a page may load until it gets into a browser that shows its document. */
+  final val LoadsWithin = 3.seconds
+
+  /** How long it may take from then on to show as much as the document. */
+  final val ShowsWithin = 250.millis
 
   /** How long a page may take to show the forms that it has entries for. */
   final val AskedWithin = 3.seconds

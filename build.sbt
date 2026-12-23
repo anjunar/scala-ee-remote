@@ -123,6 +123,8 @@ lazy val remote = project
     libraryDependencies ++= Seq(
       "com.anjunar" %% "scala-ee-ui-remote"        % uiV,
       "com.anjunar" %% "scala-ee-ui-forms"         % uiV,
+      // The status of a document is what the page's router says (4.5).
+      "com.anjunar" %% "scala-ee-ui-browser-router" % uiV,
       "com.anjunar" %% "scala-ee-websocket"        % webSocketV,
       "com.anjunar" %% "scala-ee-json-mapper-time" % mapperV
     ),

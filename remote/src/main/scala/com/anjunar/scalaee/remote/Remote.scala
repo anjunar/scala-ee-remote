@@ -1,10 +1,11 @@
 package com.anjunar.scalaee.remote
 
-import com.anjunar.scalaee.remote.internal.{DocumentServlet, RemoteFilter, RemotePage}
+import com.anjunar.scalaee.remote.internal.{DocumentServlet, PageHost, RemoteFilter}
 import com.anjunar.scalaee.servlet.container.{DeploymentInfo, Servlets}
-import com.anjunar.scalaee.ui.component.AbstractComponent
+import com.anjunar.scalaee.ui.component.{AbstractComponent, PendingWork}
 import com.anjunar.scalaee.ui.context.Context
 
+import scala.concurrent.Promise
 import scala.util.control.NonFatal
 
 /** Pages that run on the server (docs/ARCHITECTURE.md): components of Scala EE UI whose handlers run where the data is, for
@@ -16,7 +17,7 @@ import scala.util.control.NonFatal
   * }}}
   */
 object Remote {
-  private[remote] val PageContext: Context[RemotePage] = Context.create("RemotePage")
+  private[remote] val PageContext: Context[PageHost] = Context.create("RemotePage")
 
   /** Keeps the page of this component running for as long as the component is there, also when its tab is hidden and nobody
     * uses it: for a display on a wall, or for work whose end the user waits for. Every other page ends after a while
@@ -26,6 +27,17 @@ object Remote {
     */
   def keepOpen()(using component: AbstractComponent): Unit =
     PageContext.inject.foreach(page => component.own(page.keepOpen()))
+
+  /** Says what the server answers for the page of this component, for as long as the component is there: 404 where a record
+    * does not exist, 410 where it has been removed, 403 where the user may not see it. Without it the answer is what the
+    * page's `Router` says, the status of the route that is shown and 404 for an address that no route knows, and 200 for
+    * every other page. It matters to who gets the document (`RemoteSettings.htmlFirst`), a search engine above all, and does
+    * nothing in a page that its browser shows already.
+    */
+  def status(code: Int)(using component: AbstractComponent): Unit = {
+    require(code >= 200 && code <= 599 && code / 100 != 3, s"A page is answered with a status from 200 on that sends nobody elsewhere, not $code.")
+    PageContext.inject.foreach(page => component.own(page.status(code)))
+  }
 
   /** Runs `work` in this component's page as soon as the current handler is done, unless the component is gone by then. What
     * asks a database or another service belongs here: a handler is a batch of changes, in which Scala EE ORM refuses to
@@ -42,14 +54,21 @@ object Remote {
     * }}}
     *
     * It may wait. The page hears nothing of its user meanwhile, and no other page waits for it. What goes wrong goes the way
-    * of a handler's failure. It may be called from any thread, by whoever has news for a page.
+    * of a handler's failure. It may be called from any thread, by whoever has news for a page. A document that is written
+    * waits for it.
     */
   def later(work: => Unit)(using component: AbstractComponent): Unit = {
     val environment = component.environment
+    val done        = Promise[Unit]()
+    PendingWork.of(component).foreach(_.await(done.future))
+    val working     = PageContext.inject.map(_.work())
     environment.dispatcher.execute { () =>
-      if (!component.isDisposed)
-        try work
-        catch { case NonFatal(error) => environment.errors.handle(error, "Remote.later") }
+      try if (!component.isDisposed) work
+      catch { case NonFatal(error) => environment.errors.handle(error, "Remote.later") }
+      finally {
+        working.foreach(_.close())
+        val _ = done.success(())
+      }
     }
   }
 

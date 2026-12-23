@@ -192,7 +192,7 @@ private[remote] final class RemoteLine(session: Session, caller: RemoteHandshake
       case PageStates.Reading.Lost                                                       => (Nil, RemoteWord.AllOfIt)
       case _                                                                             => (Nil, "")
     }
-    RemotePage.Before(entries, isKept = state.nonEmpty, lost, isTold = hello("page").isEmpty, isHidden)
+    RemotePage.Before(entries, isKept = state.nonEmpty, lost, isTold = hello("page").isEmpty, isHidden, hello("served").toIntOption.map(math.max(0, _)))
   }
 
   private def read(hello: RemoteWord): Option[PageRequest] = {

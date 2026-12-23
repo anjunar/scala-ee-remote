@@ -34,14 +34,25 @@ final class RemoteSettings {
   /** The document around the page, for a browser that begins. */
   var document: RemoteDocument => String = _.html
 
+  /** Whether the document has the page in it, as HTML with the status that the page says: for whoever reads it without a
+    * script, a search engine for one, and for everybody else until the page itself is there. For that the page is built
+    * once more, before its browser gets anything, and is over again at once; what it does while it is built it does twice
+    * then. Without it a browser gets an empty document and fills it when the page is there.
+    */
+  var htmlFirst: Boolean = true
+
+  /** How long a document waits for what its page loads. After that it goes out as it is, with the status 503. */
+  var documentWithin: FiniteDuration = 5.seconds
+
   /** What the browser may load and run in the document, its `Content-Security-Policy`. If nobody says otherwise: scripts,
     * style sheets, fonts and connections of this server, pictures of this server and those that are written in the page,
     * nothing that is written into the document itself, and no frame of another site around it. An application that needs
-    * more says all of it; an empty text sends no policy.
+    * more says all of it; an empty text sends no policy. What the page sets as styles of single elements is a style sheet in
+    * the document, whose digest is added to either.
     */
   var contentSecurityPolicy: Option[String] = None
 
-  /** The document's title, until the page sets one. */
+  /** The document's title, for a page that sets none. */
   var title: String = ""
 
   /** The addresses of the application's style sheets, for the document. */
@@ -146,6 +157,8 @@ final class RemoteSettings {
   def setPath(path: String): RemoteSettings                                = { this.path = path; this }
   def setDocuments(documents: Boolean): RemoteSettings                     = { this.documents = documents; this }
   def setDocument(document: RemoteDocument => String): RemoteSettings      = { this.document = document; this }
+  def setHtmlFirst(htmlFirst: Boolean): RemoteSettings                     = { this.htmlFirst = htmlFirst; this }
+  def setDocumentWithin(within: FiniteDuration): RemoteSettings            = { documentWithin = within; this }
   def setContentSecurityPolicy(policy: String): RemoteSettings             = { contentSecurityPolicy = Some(policy); this }
   def setTitle(title: String): RemoteSettings                              = { this.title = title; this }
   def addStyles(addresses: String*): RemoteSettings                        = { styles = styles ++ addresses; this }
@@ -192,6 +205,7 @@ final class RemoteSettings {
     require(path.startsWith("/") && (path == "/" || !path.endsWith("/")), s"The path of a remote application begins with / and does not end with one, unlike '$path'.")
     require(texts.nonEmpty, "The player needs its texts in one language at least.")
     require(grace > Duration.Zero && busyWarning > Duration.Zero && latency >= Duration.Zero, "A time cannot be negative.")
+    require(documentWithin > Duration.Zero, "A document has to be given some time.")
     require(maxPages > 0 && maxPagesPerSession > 0 && maxNodes > 0 && maxMessagesPerSecond > 0, "A limit is 1 at least.")
     require(maxFileSize > 0 && maxFilesSize > 0, "A limit is 1 at least.")
     require(hiddenFor > Duration.Zero && idleFor > Duration.Zero && stateLifetime > Duration.Zero, "A time cannot be negative.")

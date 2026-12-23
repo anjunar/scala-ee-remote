@@ -5,7 +5,8 @@ package com.anjunar.scalaee.remote.internal
   *
   *   - `hello`, the browser's first: `version`, `ticket`, `address`, `language`, `zone`, `window`, and whether it is
   *     `hidden`; one that comes back says which `page` it shows and the last batch it has `applied`, and has the `state`
-  *     that a page left here
+  *     that a page left here; one that shows the page's document says how many characters are `served` in it, and gets no
+  *     answer before the page has got as far
   *   - `welcome`, the answer: the `page`'s name, a secret of this browser window's. It is another one than the hello's if
   *     the server has no such page any more and has built it again; `lost` says that `all` of the hello's `state` was of
   *     no use, or that `some` of what there was had not been in it
