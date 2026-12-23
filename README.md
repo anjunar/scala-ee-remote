@@ -4,7 +4,7 @@ Pages of [Scala EE UI](https://github.com/anjunar/scala-ee-ui) that live on the 
 fast and readable without JavaScript. Then the browser connects over a WebSocket and takes over the markup that is there, and
 from then on it shows the page and tells what its user does. A handler runs on the server, next to the database. The
 application is one JVM project: it compiles nothing to JavaScript and has no REST interface for its own pages. The browser
-gets one ready-made program of 12 KB with gzip, the same for every application.
+gets one ready-made program of 15 KB with gzip, the same for every application.
 
 Scala EE Remote is a member of the [Scala EE family](https://docs.anjunar.com/en/start/family), Jakarta EE's concepts in
 Scala 3. The family's entry on GitHub, with a link to every library: [anjunar/scala-ee](https://github.com/anjunar/scala-ee)
@@ -69,8 +69,9 @@ What to know:
 
   Give the list a height, of its own or of what is around it; without one it grows with its rows. `crawlable = true` keeps
   position and order over a reload and a restart of the server.
-* The browser's own objects are not there: no `dom.window`, nothing to drag. What does not work for that reason is listed
-  in [the architecture](docs/ARCHITECTURE.md), 16.4.
+* The browser's own objects are not there: no `dom.window`. What does not work for that reason is listed in
+  [the architecture](docs/ARCHITECTURE.md), 16.4. Tables and windows are not on that list: the browser drags their columns and
+  edges by itself, and the page hears where they are. The sample has a page for it, *Table*.
 
 ## Sessions, signing out and CDI
 
@@ -210,7 +211,7 @@ The design, with the reasons for it and what it costs, is in [docs/ARCHITECTURE.
 
 ## What it does not have
 
-The Remote on `master` has these, and this one does not: dragging and windows that move, and `remoteCheck`.
+The Remote on `master` has `scala-ee-remote-ember`, `remoteCheck`, `remoteView` and a plug-in, and this one does not.
 
 ## Building from source
 

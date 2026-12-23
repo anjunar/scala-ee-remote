@@ -168,6 +168,44 @@ class RemoteTreeSpec extends AnyFunSuite {
     pair.tree.report(3, Vector(1))
     pair.tree.report(3, Vector(0))
     assert(asked == 1 && pair.update() == """["w",3]""")
+
+    box.ask(Watch.NaturalWidth, List(2.0))(_ => ())
+    assert(pair.update() == s"""["w",4,${Watch.NaturalWidth},2,[2]]""")
+  }
+
+  test("a browser is not told of a style that it has put there itself") {
+    val pair   = new Pair
+    val window = pair.element("div")
+    pair.tree.root.insertBefore(window, None)
+    pair.show()
+    def told(): String = { val out = new JsonText; pair.tree.writeChanges(out); out.toString }
+    window.setStyle("left", "10px")
+    window.showsStyle("left", "20px")
+    assert(told() == "" && window.style("left").contains("20px"))
+    window.setStyle("left", "20px")
+    assert(told() == "")
+    // One that it may show in another way is said for certain.
+    window.showsStyle("left", "")
+    window.setStyle("left", "20px")
+    assert(pair.update() == """["s",2,{"left":"20px"}]""")
+  }
+
+  test("of a long text that a field begins with the browser tells what is new, and only what it tells is limited") {
+    val pair  = new Pair
+    val field = pair.element("input")
+    val other = pair.element("input")
+    val text  = "long " * 1000
+    field.setProperty("value", text)
+    other.setProperty("value", "x" * 9000)
+    pair.tree.root.insertBefore(field, None)
+    pair.show()
+    // One that comes later is no other.
+    pair.tree.root.insertBefore(other, None)
+    pair.update()
+    assert(pair.tree.typed(2, new Edited(4, text.length - 5, "er "), most = 10_000))
+    assert(field.property[String]("value").contains("longer " + text.drop(5)))
+    assert(!pair.tree.typed(3, new Edited(8999, 0, "yz"), most = 10_000))
+    assert(other.property[String]("value").contains("x" * 8999 + "yz"))
   }
 
   test("half a surrogate pair is escaped, a whole one is not") {

@@ -224,9 +224,9 @@ private[remote] final class RemotePage(
   /** Ends the page for good once it is done with what it does. Whoever calls this waits for nothing. */
   def endSoon(): Unit = dispatcher.execute(() => end(RemoteConnection.ForGood))
 
-  /** The browser says for how many seconds its user has done nothing, and seen nothing of the page. It does not wait for the answer. */
+  /** The browser says for how many seconds its user has done nothing, and seen nothing of the page. */
   def unused(idle: Int, hidden: Int): Unit =
-    if (parking.isDue(idle, hidden)) dispatcher.execute { () => if (keptOpen == 0 && isShown) end(RemoteConnection.Parked) }
+    if (parking.isDue(idle, hidden)) dispatcher.turn { if (keptOpen == 0 && isShown) end(RemoteConnection.Parked) }
 
   /** The page is not parked until this is closed. */
   def keepOpen(): Subscription = {

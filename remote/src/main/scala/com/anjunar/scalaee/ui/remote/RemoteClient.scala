@@ -13,7 +13,7 @@ import com.anjunar.scalaee.ui.html.HeadEntry
   */
 object RemoteClient {
 
-  /** The program: about 12 KB on its way, compressed. */
+  /** The program: about 15 KB on its way, compressed. */
   def source: String = RemoteClientSource.parts.mkString
 
   /** `scala-ee-ui-remote-<hash>.js`, where the hash is the program's. */

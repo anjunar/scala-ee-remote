@@ -132,11 +132,14 @@ final class RemoteClient(
 
   private val uploads = new Uploads
 
+  private val dragging = new Dragging(window, (looking, found) => { report(looking, found); tellNews() }, () => release())
+
   // Where Back or Forward led to: the scroll position to restore once event `backAt` is done.
   private var backAt = 0
   private var backTo = 0.0
 
   def start(): Unit = {
+    dragging.listen()
     val changed: js.Function1[dom.Event, Unit] = event => {
       noteTyped(event.target)
       want()
@@ -166,6 +169,13 @@ final class RemoteClient(
     // Back in a page that the browser kept while another one was shown.
     window.addEventListener("pageshow", (event: dom.Event) => if (event.asInstanceOf[js.Dynamic].persisted.asInstanceOf[Boolean]) show())
     document.addEventListener("visibilitychange", (_: dom.Event) => if (isHidden) hiddenAt = now else show())
+    window.addEventListener("pointerdown", (event: dom.PointerEvent) =>
+      if (event.button == 0) watches.forEach((looking, _) => if (looking.nodes(0).contains(event.target.asInstanceOf[dom.Node])) dragging.begin(looking, event)))
+    // The windows stay in sight.
+    window.addEventListener("resize", (_: dom.Event) => {
+      watches.forEach((looking, _) => if (looking.kind == Watch.Window) measure(looking, isInDoubt = true))
+      tellNews()
+    })
     window.addEventListener("online", (_: dom.Event) => if (!isUp && !isParked) come())
     each(js.Array("pointermove", "pointerdown", "keydown", "wheel"))(kind => window.addEventListener(kind, notice, true))
     each(js.Array("click", "submit"))(kind => window.addEventListener(kind, hold))
@@ -541,6 +551,7 @@ final class RemoteClient(
     * stays, with its focus; the rest is made.
     */
   private def begin(tree: js.Array[js.Any]): Unit = {
+    dragging.stop(false)
     hasLived = last > 0
     looks = mapped(held)((event: dom.Event) => looksOf(event))
     edits = new Native.Map[String, Edit]
@@ -684,6 +695,7 @@ final class RemoteClient(
       val goesOn = isIsland(element) && orNull(edits.get(nameOf(element))) != null && !isForUser(element)
       if (goesOn) typed.add(element)
       setProperties(element, properties, isNew = !goesOn)
+      remember(element, properties)
       // What the tree says nothing of is as it is in a new element.
       if (isControl(element) && !isIsland(element)) {
         val control = element.asInstanceOf[js.Dynamic]
@@ -711,6 +723,7 @@ final class RemoteClient(
         if (part.length > 2 && !strictEquals(part(2), 0)) each(part(2).asInstanceOf[js.Array[js.Any]])(child => element.appendChild(make(child)))
         setStyles(element, dictionary[String](part, 3))
         setProperties(element, dictionary[js.Any](part, 4), isNew = true)
+        remember(element, dictionary[js.Any](part, 4))
         if (part.length > 5) listen(element, part(5))
         element
     }
@@ -760,8 +773,9 @@ final class RemoteClient(
       val number = operation(1).asInstanceOf[Int]
       if (watches.has(number)) endWatch(known(watches.get(number)))
       if (operation.length > 2) {
+        val numbers = if (js.Array.isArray(operation(operation.length - 1))) operation.pop().asInstanceOf[js.Array[Double]] else null
         val looking = new Looking(
-          number, operation(2).asInstanceOf[Int], mapped(operation.asInstanceOf[js.Dynamic].slice(3))((at: Int) => known(nodes.get(at)).asInstanceOf[dom.HTMLElement])
+          number, operation(2).asInstanceOf[Int], mapped(operation.asInstanceOf[js.Dynamic].slice(3))((at: Int) => known(nodes.get(at)).asInstanceOf[dom.HTMLElement]), numbers
         )
         watches.set(number, looking)
         each(looking.nodes) { node =>
@@ -881,9 +895,17 @@ final class RemoteClient(
     each(namesIn(values)) { name =>
       val style = element.asInstanceOf[dom.HTMLElement].style
       val value = in(values, name)
-      if (value == null) style.removeProperty(name)
+      if (isAhead(element, name)) ()
+      else if (value == null) style.removeProperty(name)
       else if (style.getPropertyValue(name) != value) style.setProperty(name, value)
     }
+
+  /** Whether the user has dragged this style of `element` to a value that the server did not know of yet: it hears of it, and says it then. */
+  private def isAhead(element: dom.Element, style: String): Boolean =
+    watching(element).asInstanceOf[js.Dynamic].some(((looking: Looking) =>
+      dragging.sets(looking, element, style) &&
+        (looking.kind == Watch.Window && dragging.isHeld(looking) || news.has(looking.number) || looking.toldBy > done)
+    ): js.Function1[Looking, Boolean]).asInstanceOf[Boolean]
 
   /** Sets what the server wants, except for a value that the user has changed since: the server set it without knowing,
     * and hears of the user's next.
@@ -898,6 +920,12 @@ final class RemoteClient(
         if (isValue) extra.edited = false
       }
     }
+
+  /** Of a long text that the server has given to a new field it is told what the user changes in it, as of one that it was told. */
+  private def remember(field: dom.Element, values: js.Dictionary[js.Any]): Unit = {
+    val text = if (has(values, "value")) in(values, "value") else in(values, "defaultValue")
+    if (js.typeOf(text) == "string" && text.asInstanceOf[String].length >= LongText) of(field).said = text.asInstanceOf[String]
+  }
 
   /** A node that moved has lost the focus. */
   private def keepFocus(active: dom.Element, chosen: js.Array[Int]): Unit =
@@ -1187,6 +1215,7 @@ final class RemoteClient(
   }
 
   private def endWatch(looking: Looking): Unit = {
+    if (dragging.isHeld(looking)) dragging.stop(false)
     watches.delete(looking.number)
     unseen.delete(looking)
     news.delete(looking.number)
@@ -1200,11 +1229,20 @@ final class RemoteClient(
     }
   }
 
-  private def measure(looking: Looking): Unit = {
+  private def measure(looking: Looking, isInDoubt: Boolean = false): Unit = {
     val element = looking.nodes(0)
-    val shown   = element.getBoundingClientRect()
     unseen.delete(looking)
-    report(looking, js.Array(exact(shown.width), exact(shown.height), element.clientWidth, element.clientHeight))
+    if (looking.kind == Watch.NaturalWidth) report(looking, js.Array(dragging.widthFor(element, looking.numbers(0))))
+    else if (looking.kind == Watch.Window) {
+      // One that is not shown is nowhere, and one that the user has in their hands is told when they let go.
+      if (element.offsetWidth > 0) {
+        dragging.place(looking, isInDoubt)
+        if (!dragging.isHeld(looking)) report(looking, dragging.placeOf(looking))
+      }
+    } else {
+      val shown = element.getBoundingClientRect()
+      report(looking, js.Array(exact(shown.width), exact(shown.height), element.clientWidth, element.clientHeight))
+    }
   }
 
   private def report(looking: Looking, found: js.Array[Double]): Unit = {
@@ -1217,7 +1255,8 @@ final class RemoteClient(
     }
   }
 
-  private def tellNews(): Unit = if (news.size > 0) tellInRun("#", js.Dynamic.literal("type" -> "#").asInstanceOf[Event], 0)
+  private def tellNews(): Unit =
+    if (news.size > 0) tellInRun("#", js.Dynamic.literal("type" -> "#").asInstanceOf[Event], if (dragging.isHeld(null)) 0 else DragPace)
 
   /** A table's header goes along with its rows sideways. */
   private def alignHeader(looking: Looking): Unit =
@@ -1306,7 +1345,10 @@ final class RemoteClient(
       unseen.forEach(looking => if (looking.nodes(0).getClientRects().length > 0) measure(looking))
       if (news.size > 0) {
         val found = js.Array[js.Any]()
-        news.forEach((numbers, number) => found.push(js.Array[js.Any](number).concat(numbers.asInstanceOf[js.Array[js.Any]])))
+        news.forEach { (numbers, number) =>
+          known(watches.get(number)).toldBy = said
+          found.push(js.Array[js.Any](number).concat(numbers.asInstanceOf[js.Array[js.Any]]))
+        }
         news.clear()
         event.news = found
       }
@@ -1392,11 +1434,15 @@ object RemoteClient {
   /** Beside those flags: the listener is at the window. */
   private final val AtWindow = 1 << 20
 
-  /** What the server wants to be looked after (`Watch`), and what it was told last. */
-  private final class Looking(val number: Int, val kind: Int, val nodes: js.Array[dom.HTMLElement]) {
+  /** What the server wants to be looked after (`Watch`), and what it was told last, by which event. */
+  private[client] final class Looking(val number: Int, val kind: Int, val nodes: js.Array[dom.HTMLElement], val numbers: js.Array[Double]) {
     var told: String     = ""
+    var toldBy: Int      = 0
     var row: dom.Element = null
     var at: Double       = 0
+    // Whether the user has moved it, if it is a window, and the style of the column that they made wider last.
+    var isMoved: Boolean = false
+    var style: String    = ""
   }
 
   /** A message of the server (16.3). */
@@ -1420,7 +1466,7 @@ object RemoteClient {
     // The last event that told the value, and whether the user has changed it since the server set it.
     var told: js.UndefOr[Int]
     var edited: js.UndefOr[Boolean]
-    // The text that the server was told last, if it is long.
+    // The text that the server has given it at first, or was told last, if it is long.
     var said: js.UndefOr[String]
     // Where the server knows it to be scrolled to; at the start where it is not.
     var place: js.UndefOr[js.Array[Double]]
@@ -1439,6 +1485,7 @@ object RemoteClient {
   // How soon an event is told, see `tellInRun`: beyond `Pause` it is the time in which no other one may come.
   private final val Now        = -1
   private final val TypingPace = 300
+  private final val DragPace   = 100
   private final val Pause      = 1 << 30
   private final val Never      = Int.MaxValue
 

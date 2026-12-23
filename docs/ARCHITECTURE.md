@@ -23,9 +23,9 @@ class UiEndpoint(ui: RemoteUi) extends RemoteEndpoint(ui)
 head.bind(RemoteClient.script(src = s"/${RemoteClient.fileName}", socket = "/ui"))
 ```
 
-An application on Remote is one JVM project: pages of the browser's components, a server, and what the server has anyway, such as a database. It compiles nothing to JavaScript and has no REST interface between its page and its data. The browser gets one program of about 11 KB (Brotli; 12 KB with gzip), the same for every application, and that program knows no component and no application.
+An application on Remote is one JVM project: pages of the browser's components, a server, and what the server has anyway, such as a database. It compiles nothing to JavaScript and has no REST interface between its page and its data. The browser gets one program of about 13 KB (Brotli; 15 KB with gzip), the same for every application, and that program knows no component and no application.
 
-What it is good for, and what not: pages for people who are connected, forms, lists, administration, everything that shows a server's data. Not a page that has to work without a connection, that answers a pointer while it moves (drawing, games, dragging), or that very many people use at the same moment: a page of each is in memory while they do (16.14). There the components run in the browser, as they do without Remote, and they are the same components.
+What it is good for, and what not: pages for people who are connected, forms, lists, administration, everything that shows a server's data. Not a page that has to work without a connection, that answers a pointer while it moves (drawing, games), or that very many people use at the same moment: a page of each is in memory while they do (16.14). There the components run in the browser, as they do without Remote, and they are the same components.
 
 ### 16.1 What it stands on
 
@@ -108,7 +108,6 @@ A listener that wants it otherwise says so: `throttle(50.millis)` for a field wh
 
 | Does not work in Remote | Instead |
 |---|---|
-| Dragging: a table's column by its header or its edge, a window by its bar or its corner; fitting a column to its content; centring a window by measure | A table's columns move by Alt+Shift+Arrow and change their width by the arrow keys at the edge, as they do everywhere. CSS for windows |
 | Canvas, clipboard, WebAuthn, anything on `dom.*` | An island (16.13) |
 | A plain file input: the page hears that one was chosen, not its content | `fileUpload` (16.11) |
 
@@ -151,7 +150,7 @@ Measured (E-UI23) with the template's application, a list and forms on SQLite: a
 
 **The lists ask for what they need.** `HostElement.onSize`, `onVisible` and `watch` have the browser look after something and tell it, first and then whenever it changes (Scala EE UI's 16.7). In a page of the browser's own the lists read the DOM; on a server they are told, and are the same code otherwise.
 
-**What the browser tells.** `["w", number, kind, node...]` begins a watch and `["w", number]` ends it. One `ResizeObserver` serves all of those for sizes and one `IntersectionObserver` those for what is in sight; what changed goes along with the next event, or as an event of its own, and is applied before any handler runs. Four kinds are there: the size of an element, whether it is in sight, a list's viewport with its rows, and a table's header, which follows its body. Two of Scala EE UI's are not, the place of a window and the natural width of a column: they come with dragging. A size that is not told yet is measured before any event is: a browser may scroll by itself for a row that has just come, and tell of that before its `ResizeObserver` tells of the row. A page that hears of the place first lets go of the row without knowing its height, gets it back with the next place, and the list never stands still. An event `scroll` says `top` and `left`. Of both the browser tells the newest only while the server is still busy with the one before, so a list that is scrolled by a hundred steps asks for a few screens of rows and not for a hundred.
+**What the browser tells.** `["w", number, kind, node..., [numbers]?]` begins a watch and `["w", number]` ends it. One `ResizeObserver` serves all of those for sizes and one `IntersectionObserver` those for what is in sight; what changed goes along with the next event, or as an event of its own, and is applied before any handler runs. These are the size of an element, whether it is in sight, a list's viewport with its rows, a table's columns with its header, which follows its body, how wide a column would have to be, and a window's place (16.15). A size that is not told yet is measured before any event is: a browser may scroll by itself for a row that has just come, and tell of that before its `ResizeObserver` tells of the row. A page that hears of the place first lets go of the row without knowing its height, gets it back with the next place, and the list never stands still. An event `scroll` says `top` and `left`. Of both the browser tells the newest only while the server is still busy with the one before, so a list that is scrolled by a hundred steps asks for a few screens of rows and not for a hundred.
 
 **What the server tells.** `["m", n, top, left]` scrolls an element. The browser does not say it back: it knows where the server knows it to be, and tells the place only where that differs, because the content is shorter, or the user has gone on meanwhile. The rows stand one below the other between two empty boxes, as high as all that are not there. Where a row above the visible ones turns out higher than expected, the browser keeps what is seen in its place by itself, by its scroll anchoring; the program does it in a browser that has none (Safari). `scrollTo` of a list with rows of unknown height goes to where the row is thought to be, and `["v", row, list]` puts it under the upper edge once it is there.
 
@@ -227,7 +226,7 @@ An editor, a map, a chart: what draws at the speed of the hand runs in the brows
 
 **It is asked for its value when somebody needs it.** To write down a document takes longer than a key. So the value goes when the pause of the island's listener is over, half a second for an `islandInput`, or with what the user does next; not with a scroll, or with a size that has changed.
 
-**A long text goes once.** From 1024 characters on, both sides remember the text that the browser told last. Of the next one it says how much of the beginning and of the end is as it was, and what is new between them, `[node, start, end, text]`: a sentence that is typed into a document of a megabyte is a message of a sentence. That is so for every field. A message of more than 16,000 characters comes in parts, `+…`, and the last as `=…`; the page answers each, so that nobody takes the connection for dead over a slow line, and no deployment has to raise the limit of its WebSocket. `RemoteSettings.longestText` is how much the long texts of a page may be altogether, 4 million characters. Beyond that the page ends with 1009, and the browser does not come again, since it would say the same: `data-ui-remote` is `over`, and what was written can be copied.
+**A long text goes once.** From 1024 characters on, both sides remember the text that a field came with, or that the browser told last. Of the next one it says how much of the beginning and of the end is as it was, and what is new between them, `[node, start, end, text]`: a sentence that is typed into a document of a megabyte is a message of a sentence. That is so for every field. A message of more than 16,000 characters comes in parts, `+…`, and the last as `=…`; the page answers each, so that nobody takes the connection for dead over a slow line, and no deployment has to raise the limit of its WebSocket. `RemoteSettings.longestText` is how much the long texts of a page may be altogether, 4 million characters. Beyond that the page ends with 1009, and the browser does not come again, since it would say the same: `data-ui-remote` is `over`, and what was written can be copied.
 
 **A page that is made again leaves the island standing.** After a restart of the server it goes on as it is, with its cursor and what can be undone, and the new page gets its value. After a reload it is filled anew, and has its text if the form has (16.12).
 
@@ -262,7 +261,24 @@ A living page costs the server its tree. So there is one only while somebody use
 
 *Cost.* A parked page is nothing on the server, and about 1 KB in the browser's program. *What it does not do:* a parked page shows what was true when it was left. If its user signs out in another window, it stands there until somebody is at it, and only then the document is loaded again. Where that must not be, `RemoteParking.never` keeps those pages alive, and they end with the session (16.9).
 
-### 16.15 Not in it
+### 16.15 Columns and windows that are dragged
+
+What follows the pointer cannot wait for an answer, so the program does it by itself (`Dragging`), and the page hears where things are. The components are Scala EE UI's as everywhere: on a server they write into the markup what the program has to know, and take what it tells as they take what a pointer does in a page of the browser's own.
+
+| | The browser does | The page hears |
+|---|---|---|
+| The edge of a column | Sets its width in the table's own `--ui-w…`, which header and rows share, between the bounds of the column | The width, ten times a second at the most, since other columns may have to make room, and at the end |
+| The header of a column | Marks where it would go, after five pixels; until then it is a click | The place, when the user lets go |
+| A click twice on the edge | Measures the cells that are there | The width, for which the page has asked |
+| The bar and the edges of a window | Moves it and makes it larger, and keeps it in sight | Left, top, width and height, when the user lets go |
+
+A window is placed by the browser as well, in the middle or beside the one before, before it is seen first, and comes back into sight when the browser's window gets smaller. Escape ends each of them: a column that is carried goes nowhere, and a width or a window stays as it is at that moment.
+
+**Who is right.** While the user has something in their hands, and until the page knows where they have put it, the page's own word on the same style is passed over: it was said without knowing. What the page has been told it does not say back (`showsStyle`), but for the width of a column, where its word is the last: columns that share the room of the table (`columnResizePolicy`) may not give as much. The program then goes no further than that. Without a connection everything can be dragged, and is told when there is one.
+
+A page's own drag and drop, `on("dragover", EventRule.prevent)` and `on("drop")`, are events like any other, without the files and the data that a browser has with them. The test kit does not drag, since nothing has a place there; what a table does by key it does.
+
+### 16.16 Not in it
 
 JavaFX, Android and iOS as a remote client. The protocol knows elements and attributes; for a toolkit it would need a vocabulary of its own. Components of the page inside an island. A page that moves to another server.
 

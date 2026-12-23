@@ -1,7 +1,7 @@
 package com.anjunar.scalaee.ui.remote
 
 import com.anjunar.scalaee.property.Subscription
-import com.anjunar.scalaee.ui.browser.Watch
+import com.anjunar.scalaee.ui.browser.{Engine, Watch}
 import com.anjunar.scalaee.ui.ssr.SsrHostElement
 
 import scala.collection.mutable
@@ -34,8 +34,9 @@ private[remote] final class RemoteTree(wake: () => Unit, private[remote] val aft
   private val unsaid   = mutable.LinkedHashSet.empty[RemoteWatch]
   private var names    = 0
 
-  // The long texts of its fields, as the browser has told them last.
+  // The long texts of its fields, as the browser got them with the field or has told them last, and which of them are not its user's.
   private val texts    = mutable.HashMap.empty[Int, String]
+  private val fromPage   = mutable.HashSet.empty[Int]
 
   /** The elements that listen at the browser's window. */
   private[remote] val atWindow = mutable.LinkedHashSet.empty[RemoteElement]
@@ -73,7 +74,7 @@ private[remote] final class RemoteTree(wake: () => Unit, private[remote] val aft
   def element(number: Int): Option[RemoteElement] = known.get(number).collect { case element: RemoteElement => element }
 
   /** The browser's user has made `told` of a field: a text, a choice, or what is new in a text that was long. Answers `false` where that
-    * cannot be, or where the page's long texts are more than `most` characters altogether by now.
+    * cannot be, or where the user's long texts are more than `most` characters altogether by now.
     */
   def typed(number: Int, told: Any, most: Int): Boolean = element(number).forall { field =>
     val value = told match {
@@ -81,12 +82,13 @@ private[remote] final class RemoteTree(wake: () => Unit, private[remote] val aft
       case whole        => Some(whole)
     }
     texts.remove(number)
+    fromPage -= number
     value.foreach {
       case text: String if text.length >= Edited.LongText => texts(number) = text
       case _                                              => ()
     }
     value.foreach(field.typed)
-    value.nonEmpty && texts.valuesIterator.map(_.length.toLong).sum <= most
+    value.nonEmpty && texts.iterator.map((at, text) => if (fromPage(at)) 0L else text.length.toLong).sum <= most
   }
 
   /** How many nodes the browser has. */
@@ -106,9 +108,9 @@ private[remote] final class RemoteTree(wake: () => Unit, private[remote] val aft
 
   // ----------------------------------------------------------------------------------------------- what is looked after
 
-  def watch(kind: Int, elements: List[RemoteElement], report: Vector[Double] => Unit): Subscription = {
+  def watch(kind: Int, elements: List[RemoteElement], numbers: List[Double], report: Vector[Double] => Unit): Subscription = {
     names += 1
-    val watch = new RemoteWatch(names, kind, elements, report)
+    val watch = new RemoteWatch(names, kind, elements, numbers, report)
     watches(watch.number) = watch
     elements.foreach(element => element.watches ::= watch)
     settle(watch)
@@ -128,7 +130,7 @@ private[remote] final class RemoteTree(wake: () => Unit, private[remote] val aft
   def report(number: Int, told: Vector[Double]): Unit =
     watches.get(number).filter(watch => told.length == Watch.results(watch.kind)).foreach(_.report(told))
 
-  /** The watches that began or ended, or whose elements the browser has got or lost: `["w", number, kind, elements...]`, or
+  /** The watches that began or ended, or whose elements the browser has got or lost: `["w", number, kind, elements..., numbers?]`, or
     * the number alone where there is nothing to look at any more.
     */
   private def writeWatches(out: JsonText, more: Boolean): Boolean = {
@@ -141,6 +143,7 @@ private[remote] final class RemoteTree(wake: () => Unit, private[remote] val aft
         any = true
         out.raw("[\"w\",").number(watch.number)
         if (at.nonEmpty) (watch.kind :: at).foreach(number => out.raw(',').number(number))
+        if (at.nonEmpty && watch.numbers.nonEmpty) out.raw(watch.numbers.map(Engine.number).mkString(",[", ",", "]"))
         out.raw(']')
       }
     }
@@ -162,6 +165,7 @@ private[remote] final class RemoteTree(wake: () => Unit, private[remote] val aft
     last = 0
     rules.clear()
     texts.clear()
+    fromPage.clear()
     watches.valuesIterator.foreach(_.shownAt = Nil)
     number(root)
     writeNodes(root.shownChildren, 0, root.shownChildren.length, out)
@@ -224,6 +228,12 @@ private[remote] final class RemoteTree(wake: () => Unit, private[remote] val aft
     if (parts >= 2) { out.raw(','); if (children.isEmpty) out.raw('0') else writeNodes(children, 0, children.length, out) }
     if (parts >= 3) { out.raw(','); writePairs(styles, out) }
     if (parts >= 4) { out.raw(','); writePairs(properties, out) }
+    properties.foreach {
+      case ("defaultValue" | "value", text: String) if text.length >= Edited.LongText =>
+        texts(element.number) = text
+        fromPage += element.number
+      case _ => ()
+    }
     if (parts >= 5) writeListeners(listeners, out)
     out.raw(']')
   }
@@ -348,6 +358,7 @@ private[remote] final class RemoteTree(wake: () => Unit, private[remote] val aft
   private def forget(node: RemoteNode): Unit = {
     known.remove(node.number)
     texts.remove(node.number)
+    fromPage -= node.number
     node.number = 0
     lookAgain(node)
     node match {

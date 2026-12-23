@@ -129,6 +129,26 @@ test('a long text is told once, and then what is new in it', async ({ page }) =>
   expect((await told(page, from)).every(message => message.length < 200)).toBe(true);
 });
 
+test('of a long text that the page has given the first change is told as every later one', async ({ page }) => {
+  const text = 'Zwölf Zeichen 🦊 '.repeat(6000);
+  await page.goto('/remote/island?wait');
+  await page.waitForFunction(() => window.remoteFixtures);
+  await page.evaluate(text => { remoteFixtures.defineNote(); remoteFixtures.draft(text); remoteFixtures.start(20); }, text);
+  await connected(page);
+  await expect(editor(page)).toHaveText(text);
+  const first = (await told(page)).length;
+  await paste(page, `${text.slice(0, 70000)}!${text.slice(70000)}`);
+  await expect.poll(() => held(page)).toBe(`${text.slice(0, 70000)}!${text.slice(70000)}`);
+  // One that comes into the page later is no other.
+  await page.click('#toggle');
+  await expect(page.locator('#note')).toHaveCount(0);
+  await page.click('#toggle');
+  await expect(editor(page)).toHaveText(text);
+  await paste(page, `${text}.`);
+  await expect.poll(() => held(page)).toBe(`${text}.`);
+  expect((await told(page, first)).every(message => message.length < 200)).toBe(true);
+});
+
 test('a page that is made again takes the island as it is, with its cursor', async ({ page }) => {
   await open(page);
   await editor(page).press('End');

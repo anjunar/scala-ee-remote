@@ -77,6 +77,7 @@ final class RemoteWorld {
   val sent: mutable.ArrayBuffer[String] = mutable.ArrayBuffer.empty
   val keys: mutable.ArrayBuffer[String] = mutable.ArrayBuffer.empty
   var shelf: Seq[String]                = Seq("ink", "paper", "wax")
+  var draft: String                     = "Hello"
 }
 
 final class RemoteDocument(url: String, environment: UiEnvironment, world: RemoteWorld, boot: Boolean) extends Html {
@@ -181,7 +182,7 @@ final class RemoteDocument(url: String, environment: UiEnvironment, world: Remot
           on("keydown", Keys("Escape").plain)(_ => world.keys += "closed")
           on("wandered", EventRule.any.throttle(200.millis))(event => world.keys += s"at ${event.detail}")
         }
-        note.value.set("Hello")
+        note.value.set(world.draft)
         note.own(note.focusedProperty.onChange((_, now) => world.keys += (if (now) "in" else "out")))
       }
       paragraph { id = "tone"; text(tone) {} }
@@ -267,6 +268,9 @@ object RemoteFixtures {
   @JSExport def cut(reachable: Boolean): Unit = bench.cut(reachable)
   @JSExport def reach(): Unit                 = bench.reach()
   @JSExport def shut(): Unit                  = bench.shut()
+
+  /** What a new note begins with. */
+  @JSExport def draft(text: String): Unit = world.draft = text
 
   /** What is on the shelf by now. */
   @JSExport def stock(things: js.Array[String]): Unit = world.shelf = things.toSeq

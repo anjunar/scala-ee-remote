@@ -100,6 +100,12 @@ private[remote] final class RemoteElement(name: String, tree: RemoteTree) extend
       noteStyle(name)
     }
 
+  /** The browser is not told what it has by now. */
+  override private[ui] def showsStyle(name: String, value: String): Unit = {
+    super.setStyle(name, value)
+    if (changes != null) changes.nn.styles -= name
+  }
+
   private def noteStyle(name: String): Unit = {
     val noted = noting
     if (noted != null) noted.styles += name
@@ -329,12 +335,10 @@ private[remote] final class RemoteElement(name: String, tree: RemoteTree) extend
   }
   private def sizeOf(told: Vector[Double]): ElementSize = new ElementSize(told(0), told(1), told(2), told(3))
 
-  /** The kinds that need the user's pointer or more than a look at the element are not here yet: nothing comes of them. */
   override private[ui] def watch(kind: Int, others: List[HostElement], numbers: List[Double])(report: Vector[Double] => Unit): Subscription =
     kind match {
-      case Watch.Anchor                      => stayAt(others.head, AnchorPlace.of(numbers), report)
-      case Watch.Window | Watch.NaturalWidth => Subscription.empty
-      case _                                 => tree.watch(kind, this :: others.collect { case element: RemoteElement => element }, report)
+      case Watch.Anchor => stayAt(others.head, AnchorPlace.of(numbers), report)
+      case _            => tree.watch(kind, this :: others.collect { case element: RemoteElement => element }, numbers, report)
     }
 
   override private[ui] def ask(kind: Int, numbers: List[Double])(answer: Vector[Double] => Unit): Unit = {
@@ -459,7 +463,13 @@ private[remote] object RemoteElement {
 }
 
 /** Something that the browser looks after at `elements` and tells of, see `Watch`. */
-private[remote] final class RemoteWatch(val number: Int, val kind: Int, val elements: List[RemoteElement], val report: Vector[Double] => Unit) {
+private[remote] final class RemoteWatch(
+    val number: Int,
+    val kind: Int,
+    val elements: List[RemoteElement],
+    val numbers: List[Double],
+    val report: Vector[Double] => Unit
+) {
 
   /** What the browser calls the elements it looks at; empty while it does not. */
   private[remote] var shownAt = List.empty[Int]

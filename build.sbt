@@ -64,7 +64,7 @@ lazy val mapperV         = "1.1.0"
 lazy val scalatestV      = "3.2.19"
 
 /** Scala EE UI with its islands and with the two openings, 1.3.0-SNAPSHOT. */
-lazy val uiCommit = "24fa6c6e2d9f4fdfcd7a2889f7e4b30480e498ef"
+lazy val uiCommit = "966fee4198e2e44c140293bf1a84260b69b5e131"
 def ui(module: String): ProjectRef = ProjectRef(uri(s"https://github.com/anjunar/scala-ee-ui.git#$uiCommit"), module)
 
 // Reflection's api and runtime have to be of one release on every class path (its check F1).
@@ -185,7 +185,7 @@ lazy val remoteTestkit = project
 /** An application as one is written with Remote. */
 lazy val sample = project
   .in(file("sample"))
-  .dependsOn(remoteCdi, remoteForms, remoteTestkit % Test, ui("browser-router"), ui("browser-forms"))
+  .dependsOn(remoteCdi, remoteForms, remoteTestkit % Test, ui("browser-router"), ui("browser-forms"), ui("browser-controls"))
   .enablePlugins(ScalaEeCdiPlugin)
   .settings(
     name            := "scala-ee-remote-sample",

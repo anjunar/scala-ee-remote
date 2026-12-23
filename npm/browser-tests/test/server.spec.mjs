@@ -271,7 +271,7 @@ test('a page for everybody has no connection until its user is there, and their 
   await expect(page.locator('#answer')).toHaveText('We will call you, Edith.');
   expect(sockets.length).toBe(1);
   // It is as fast as any other page of its kind: the click alone is enough.
-  await page.reload();
+  await page.goto(`${office.address}/welcome?again`);
   await page.waitForSelector('html[data-ui-remote=parked]');
   await press(page, 'Call me');
   await expect(page.locator('#answer')).toHaveText('Who are you?');
@@ -286,4 +286,34 @@ test('a browser that the server knows no more shows what the server answers now'
   // The new one has no sessions: it refuses the connection, and asks for the name.
   const next = await start(own.port);
   try { await expect(page.locator('[name=user]')).toBeVisible({ timeout: 15000 }); } finally { await next.stop(); }
+});
+
+test('a customer opens in a window over the table, and both are moved with the mouse', async ({ page }) => {
+  await signIn(page, 'ada');
+  await page.getByRole('link', { name: 'Table' }).click();
+  const at = async locator => { const box = await locator.boundingBox(); return { ...box, x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width) }; };
+  const drag = async (locator, right, down) => {
+    const box = await at(locator);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + right, box.y + box.height / 2 + down, { steps: 5 });
+    await page.mouse.up();
+  };
+  const mail = page.getByRole('columnheader', { name: 'Mail' });
+  const { width } = await at(mail);
+  await drag(mail.locator('[data-ui-column]'), 60, 0);
+  await expect.poll(async () => (await at(mail)).width).toBe(width + 60);
+
+  await page.getByRole('gridcell', { name: 'Grace', exact: true }).dblclick();
+  const window = page.locator('.ui-window');
+  await expect(window).toBeVisible();
+  const before = await at(window);
+  await drag(window.locator('.ui-window__title'), 90, 70);
+  await expect.poll(async () => { const { x, y } = await at(window); return [x - before.x, y - before.y]; }).toEqual([90, 70]);
+
+  // It is the page's own form, wherever its window is.
+  await window.locator('[name=mail]').fill('hopper@example.org');
+  await window.getByRole('button', { name: 'Save' }).click();
+  await expect(window).toHaveCount(0);
+  await expect(page.getByRole('gridcell', { name: 'hopper@example.org' })).toBeVisible();
 });

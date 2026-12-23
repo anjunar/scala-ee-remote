@@ -4,7 +4,7 @@
 
 * **The earlier Remote is back as the base**: the code of `scala-ee-ui-remote` from Scala EE UI's repository as it was at
   `84badb7`, with its tests and its architecture. The first answer of a page is HTML with everything on it, and the
-  browser's program, 12 KB with gzip instead of 33, takes that markup over node by node.
+  browser's program, 15 KB with gzip instead of 33, takes that markup over node by node.
 * **It stands on today's Scala EE UI**: a handler says with an `EventRule` what it wants and what the browser does at once, a list
   and an element ask for sizes with a `Watch`, the router has its `PageHistory`.
 * **Sessions and signing out**: with `RemoteHandshake` at the endpoint a page knows the HTTP session and the user, `RemoteCaller`. It
@@ -20,7 +20,7 @@
   over models: it tells whether somebody else has saved the record meanwhile. That one class is taken over from 0.9.0.
 * **Islands**: `island` and `islandInput` of Scala EE UI 1.2, as they are. What happens in one is its program's first, its value goes to the page after
   a pause or with what the user does next, and it stays as it is when the server restarts.
-* **Of a long text** the browser tells what is new in it, and a long message in parts. `RemoteSettings.longestText` is the limit, 4 million characters.
+* **Of a long text** the browser tells what is new in it, also of one that the page has given to the field, and a long message in parts. `RemoteSettings.longestText` is the limit, 4 million characters.
   A page whose browser told more than the WebSocket's 64 KiB lost its connection again and again before.
 * **Typing goes to the server in steps**, every 300 milliseconds at the most, and before whatever the user does next. With the browser's receipts,
   which come along with the next event, that is about a quarter of the messages. A listener's `throttle` says otherwise.
@@ -28,11 +28,14 @@
   first sign of its user, or when they want something of it, and gets what they had entered and clicked before. `RemoteUi.waking` chooses by who
   is there and how many. A page that nobody uses for a while is thrown away, `RemoteSettings.withParking` says after how long, and made again when
   its user is back. `RemoteUi.keepOpen()` keeps one running.
+* **Columns and windows are dragged**, in the browser itself: a table's column by its edge and its header, a window by its bar, its edges and corners.
+  Two clicks on the edge of a column fit it to its content. Windows are placed by the browser and stay in sight. The page hears where everything
+  is in the end.
 * **A click before the page is connected** is no longer lost: the page gets it when it is there, if it means the same there.
 * A field that the user had changed took nothing from a page that was made again until that had been told as many events.
 * `sample`, an application with a sign-in on a server of its own: `sbt sample/run`.
 * It replaces everything that 0.9.0 has, whose interface is another one. Not there yet: `scala-ee-remote-ember`,
-  dragging, `remoteView` and the plug-in.
+  `remoteView` and the plug-in with `remoteCheck`.
 * It is not published. It builds with Scala EE UI as it will be in 1.3, at the commit that `build.sbt` names, not with 1.2.0, and
   must not be on one class path with `scala-ee-ui-remote`.
 

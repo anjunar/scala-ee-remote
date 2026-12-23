@@ -5,17 +5,19 @@ import com.anjunar.scalaee.ui.browser.{DomRoot, UiBrowser}
 import com.anjunar.scalaee.ui.component.{AbstractComponent, Runtime}
 import com.anjunar.scalaee.ui.control.data.{ListDataSource, RemoteListProperty, RemoteLoader, RemotePage, RemoteSort}
 import com.anjunar.scalaee.ui.control.datagrid.DataGrid
-import com.anjunar.scalaee.ui.control.table.{TableColumn, TableSelectionMode, TableView}
+import com.anjunar.scalaee.ui.control.table.{ColumnResizePolicy, TableColumn, TableDirection, TableSelectionMode, TableView}
 import com.anjunar.scalaee.ui.control.table.forms.TableComboBoxCell.comboBoxCell
 import com.anjunar.scalaee.ui.control.virtuallist.VirtualListView
 import com.anjunar.scalaee.ui.dsl.DslLayer
 import com.anjunar.scalaee.ui.html.AttributeDsl.{id, id_=}
 import com.anjunar.scalaee.ui.html.Button.{button, buttonType}
+import com.anjunar.scalaee.ui.html.Div
 import com.anjunar.scalaee.ui.html.Div.div
 import com.anjunar.scalaee.ui.html.EventDsl.onClick
 import com.anjunar.scalaee.ui.html.TextComponent.text
 import com.anjunar.scalaee.ui.html.{AttributeDsl, ElementComponent}
-import com.anjunar.scalaee.ui.viewport.Viewport.viewport
+import com.anjunar.scalaee.ui.viewport.Viewport
+import com.anjunar.scalaee.ui.viewport.Viewport.{WindowConf, WindowPlacement, viewport}
 import org.scalajs.dom
 
 import scala.collection.mutable
@@ -44,6 +46,7 @@ final class ListPage(kind: String, loadTime: () => Double, loads: mutable.ArrayB
   var list: Option[VirtualListView[ListEntry]]     = None
   var grid: Option[DataGrid[ListEntry]]            = None
   var table: Option[TableView[ListEntry]]          = None
+  var place: Option[Viewport]                      = None
   val log: mutable.ArrayBuffer[String]             = mutable.ArrayBuffer.empty
 
   // What a REST resource or a query on a database would do.
@@ -104,6 +107,8 @@ final class ListPage(kind: String, loadTime: () => Double, loads: mutable.ArrayB
       variableRowHeight = variable
       if (kind == "edited" || kind == "menu") editable = true
       if (kind == "menu") tableMenuButtonVisible = true
+      if (kind == "shared-table") columnResizePolicy = ColumnResizePolicy.NextColumn
+      if (kind == "rtl-table") direction = TableDirection.RightToLeft
       summon[TableView[ListEntry]].selectionModel.selectionMode = TableSelectionMode.Multiple
       onRowDoubleClick[ListEntry](entry => log += s"opened ${entry.number}")
       column[ListEntry, Int]("Number") {
@@ -117,17 +122,20 @@ final class ListPage(kind: String, loadTime: () => Double, loads: mutable.ArrayB
         cellValueFactory = _.value.name
         if (kind == "edited") textFieldCell()
       }
-      column[ListEntry, Boolean]("Done") {
-        TableColumn.prefWidth = 150
-        cellValueFactory = _.value.done
-        if (kind == "edited") checkBoxCell
+      def state(): Unit = {
+        column[ListEntry, Boolean]("Done") {
+          TableColumn.prefWidth = 150
+          cellValueFactory = _.value.done
+          if (kind == "edited") checkBoxCell
+        }
+        column[ListEntry, String]("Size") {
+          TableColumn.prefWidth = 150
+          cellValueFactory = _.value.size
+          if (kind == "edited") choiceBoxCell(ListProperty("small", "medium", "large"))
+          if (kind == "menu") comboBoxCell(ListProperty("small", "medium", "large"))
+        }
       }
-      column[ListEntry, String]("Size") {
-        TableColumn.prefWidth = 150
-        cellValueFactory = _.value.size
-        if (kind == "edited") choiceBoxCell(ListProperty("small", "medium", "large"))
-        if (kind == "menu") comboBoxCell(ListProperty("small", "medium", "large"))
-      }
+      if (kind == "grouped-table") columnGroup[ListEntry]("State")(state()) else state()
       column[ListEntry, String]("Actions") {
         TableColumn.prefWidth = 300
         cell { (item: ListEntry) => button("Log") { buttonType("button"); onClick(_ => log += s"pressed ${item.number}") } }
@@ -143,8 +151,9 @@ final class ListPage(kind: String, loadTime: () => Double, loads: mutable.ArrayB
         case "list" | "kept" | "paged" | "headed" => listOf(ListDataSource.of(entries))
         case "loaded-list" | "kept-loaded"        => listOf(loaded)
         case "grid"                               => gridOf(ListDataSource.of(entries))
-        case "table" | "tall" | "edited"          => tableOf(ListDataSource.of(entries))
+        case "table" | "tall" | "edited" | "shared-table" | "grouped-table" | "rtl-table" => tableOf(ListDataSource.of(entries))
         case "loaded-table"                       => tableOf(loaded)
+        case "windows"                            => place = Some(viewport { AttributeDsl.setAttribute("style", "position: relative; width: 600px; height: 400px") })
         case "menu"                               => viewport {
             div { AttributeDsl.setAttribute("style", "width: 600px; height: 400px; display: flex"); tableOf(ListDataSource.of(entries)) }
           }
@@ -220,6 +229,25 @@ object ListFixtures {
   @JSExport def focused(): Int              = page.table.fold(-1)(_.focusedIndexProperty.get)
   @JSExport def moveColumn(from: Int, to: Int): Boolean = page.table.exists(table => table.moveColumn(table.getVisibleLeafColumn(from).nn, to))
   @JSExport def log(): js.Array[String]     = page.log.toJSArray
+
+  /** What the page itself knows of its columns, and of the window that was opened last. */
+  @JSExport def columns(): js.Array[String] =
+    page.table.fold(Vector.empty[String])(_.visibleLeafColumns.get.map(column => s"${column.textProperty.get} ${column.width}")).toJSArray
+
+  private var conf: WindowConf = null
+
+  @JSExport def openWindow(isCentered: Boolean, growsAlone: Boolean): Unit = page.place.foreach { viewport =>
+    val placement = if (isCentered) WindowPlacement.Centered else WindowPlacement.Cascaded
+    lines.set(1)
+    conf = WindowConf("Offer", widthPx = 400, heightPx = 200, placement = placement, autoHeight = growsAlone, mobileSheet = false) {
+      div { AttributeDsl.setAttribute("class", "lines"); summon[AbstractComponent].own(lines.observe(count => summon[Div].setStyle("height", s"${count * 20}px"))) }
+    }
+    page.environment.dispatch(Viewport.addWindow(conf)(using viewport))
+  }
+  private val lines = Property(1)
+  @JSExport def fillWindow(count: Int): Unit   = lines.set(count)
+  @JSExport def moveWindow(left: Double): Unit = conf.leftPx.set(left)
+  @JSExport def window(): js.Array[Double]     = js.Array(conf.leftPx.get, conf.topPx.get, conf.widthProperty.get, conf.heightProperty.get)
 
   /** Where the list itself is, of which a server knows only what its browser has told. */
   @JSExport def scrollTop(): Double =
