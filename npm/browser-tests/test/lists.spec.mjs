@@ -125,8 +125,8 @@ for (const place of ['local', 'remote']) {
       expect(number((await seen(page, viewport.list, '.ui-virtual-list-cell')).texts[0])).toBeLessThan(49998);
     });
 
-    test('a list stands still where the browser scrolls before it tells how high the new rows are', async ({ page }) => {
-      // As WebKit does, within a frame.
+    test('a list stands still where the browser scrolls before it tells how high the new rows are', async ({ page, browserName }) => {
+      test.skip(place === 'local' || browserName === 'webkit', 'It is about what a page on the server is told, and WebKit does so by itself.');
       await page.addInitScript(() => {
         const Told = window.ResizeObserver;
         window.ResizeObserver = class extends Told {
@@ -440,7 +440,9 @@ for (const place of ['local', 'remote']) {
       await page.evaluate(() => listFixtures.loadsTake(30));
       await open(page, 'kept-loaded');
       const again = await seen(page, viewport.list, '.ui-virtual-list-cell');
-      expect(Math.abs(number(again.texts[0]) - number(before.texts[0]))).toBeLessThanOrEqual(1);
+      expect(Math.abs(number(again.texts[0]) - number(before.texts[0])), await page.evaluate(([before, again]) =>
+        [`${before.texts} and then ${again.texts}`, 'Told:', ...listFixtures.told(0).slice(-16), 'Heard:', ...listFixtures.heard(0).slice(-10)].join('\n').slice(0, 12000),
+      [before, again])).toBeLessThanOrEqual(1);
       expect(again.gap).toBe(0);
     });
 

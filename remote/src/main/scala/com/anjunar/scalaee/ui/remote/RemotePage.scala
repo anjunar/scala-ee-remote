@@ -16,7 +16,7 @@ import com.anjunar.scalaee.ui.browser.{
 import com.anjunar.scalaee.ui.component.{AbstractComponent, HostNode, Runtime}
 
 import scala.collection.mutable
-import scala.concurrent.duration.DurationInt
+import scala.concurrent.duration.{DurationInt, DurationLong}
 import scala.concurrent.{ExecutionContext, Future, Promise}
 import scala.util.control.NonFatal
 
@@ -45,6 +45,8 @@ private[remote] final class RemotePage(
     visit: RemoteVisit,
     scope: RemoteScope,
     cookies: String,
+    state: String,
+    isKnown: Boolean,
     make: RemoteVisit => AbstractComponent
 ) {
   import RemotePage.*
@@ -56,12 +58,15 @@ private[remote] final class RemotePage(
   private val tree        = new RemoteTree(() => wake(), task => dispatcher.execute { () => if (!isEnded) environment.run("frame")(task()) })
   private val root        = new RemoteRoot(tree, visit.url, cookies, this)
 
+  private val states      = ui.settings.states.map(new PageStates(_, userOf(caller), state, isKnown, () => root.browserUrl.get))
+
   private var component: AbstractComponent | Null  = null
   private var connection: RemoteConnection | Null = null
   private var isShown                             = false
   private var isEnded                             = false
   private var isWoken                             = false
   private var isInEvent                           = false
+  private var isLooking                           = false
 
   // Messages to the browser, `sent` the number of the last; those it has not confirmed, in order.
   private var sent   = 0
@@ -103,6 +108,7 @@ private[remote] final class RemotePage(
       try {
         val made = make(visit)
         scope.provide(made)
+        states.foreach(_.provide(made))
         component = Runtime.mountRoot(made, root, environment)
       } catch {
         case NonFatal(error) =>
@@ -145,14 +151,14 @@ private[remote] final class RemotePage(
     end()
   }
 
-  /** The connection is gone. The page waits for its browser, unless that has said that it leaves. */
-  def lost(which: RemoteConnection, leaves: Boolean): Unit =
+  /** The connection is gone. The page waits for its browser. One that leaves has said so, and ended it. */
+  def lost(which: RemoteConnection): Unit =
     dispatcher.turn {
       if (connection eq which) {
         connection = null
         heard = System.nanoTime()
         // A page that is not shown yet has nothing that would be worth to come back to.
-        if (leaves || !isShown || ui.settings.keepFor <= 0.seconds) end()
+        if (!isShown || ui.settings.keepFor <= 0.seconds) end()
       }
     }
 
@@ -166,6 +172,7 @@ private[remote] final class RemotePage(
         if (before != null) before.nn.close("another connection took over")
         heard = System.nanoTime()
         next.send(s"""{"resumed":true,"done":$done}""")
+        states.foreach(_.lost())
         told = done
         while (unseen.length > sent - seen) unseen.removeHead()
         unseen.foreach(next.send)
@@ -179,6 +186,7 @@ private[remote] final class RemotePage(
     val isMine = dispatcher.turn {
       val isFirst = !isEnded
       if (isFirst) {
+        if (isShown && connection != null) states.foreach(keep)
         isEnded = true
         ui.ended(this)
         val mounted = component
@@ -208,7 +216,7 @@ private[remote] final class RemotePage(
       if (connection == null) { if (isShown && silence > ui.settings.keepFor.toNanos) end() }
       else if (silence > MostSilence.toNanos) {
         val open = connection.nn
-        lost(open, leaves = false)
+        lost(open)
         open.close("nothing heard")
       }
     }
@@ -247,7 +255,24 @@ private[remote] final class RemotePage(
         out.raw('}')
         send(out)
       }
+      states.foreach(keepSoon)
     }
+
+  /** Anything may have changed in a turn. The browser gets what the next page needs at once, but not more than twice a second. */
+  private def keepSoon(states: PageStates): Unit = if (!isLooking) {
+    val wait = states.due - System.nanoTime()
+    if (wait <= 0) keep(states)
+    else {
+      isLooking = true
+      val _ = dispatcher.schedule(wait.nanos) {
+        isLooking = false
+        if (!isEnded && connection != null) keep(states)
+      }
+    }
+  }
+
+  private def keep(states: PageStates): Unit =
+    environment.run("state of a page")(states.next().foreach(state => connection.nn.send(new JsonText().raw("{\"keep\":").string(state).raw('}').toString)))
 
   private def send(message: JsonText): Unit = {
     val text = message.toString
@@ -276,7 +301,7 @@ private[remote] final class RemotePage(
     dispatcher.turn {
       if (isShown && message.number > done + 1 && connection != null) {
         val open = connection.nn
-        lost(open, leaves = false)
+        lost(open)
         open.close("an event is missing")
       }
       // What was done before the connection broke is told again, as the browser cannot know.
@@ -323,6 +348,11 @@ private[remote] object RemotePage {
   }
 
   /** Whether the session has ended that a page belongs to. */
+  private def userOf(caller: Any): Option[String] = caller match {
+    case known: RemoteCaller => known.user
+    case _                   => None
+  }
+
   def isGone(caller: Any): Boolean = caller match {
     case known: RemoteCaller => known.isGone
     case _                   => false

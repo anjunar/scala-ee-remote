@@ -8,9 +8,9 @@ import { readFile } from 'node:fs/promises';
 const java = process.env.JAVA_HOME ? `${process.env.JAVA_HOME}/bin/java` : 'java';
 
 /** Starts the office at `port`, 0 being a free one, and answers once it is open. */
-const start = async (port = 0) => {
+const start = async (port = 0, ...options) => {
   const classpath = await readFile(new URL('../../../target/sample.classpath', import.meta.url), 'utf8');
-  const server = spawn(java, [`-Doffice.port=${port}`, '-cp', classpath, 'com.anjunar.scalaee.ui.remote.sample.Server'], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const server = spawn(java, [`-Doffice.port=${port}`, ...options, '-cp', classpath, 'com.anjunar.scalaee.ui.remote.sample.Server'], { stdio: ['pipe', 'pipe', 'inherit'] });
   const over = new Promise(resolve => server.once('exit', resolve));
   const address = await new Promise((resolve, reject) => {
     let output = '';
@@ -177,6 +177,55 @@ test('a file that is chosen before the page is connected is sent then', async ({
   release();
   await connected(page);
   await expect(page.locator('#customers')).toContainText('Rosalind');
+});
+
+// What the page has the browser keep for the next one.
+const kept = page => page.evaluate(() => sessionStorage.getItem('ui-remote-state'));
+
+test('what was entered and not saved is there after a reload, and only its user can read it', async ({ page }) => {
+  await signIn(page, 'ada');
+  await page.goto(`${office.address}/customers/2`);
+  await connected(page);
+  await page.fill('[name=name]', 'Grace Brewster');
+  await expect.poll(() => kept(page)).not.toBeNull();
+  const before = await kept(page);
+  await page.fill('[name=mail]', 'gb@example.org');
+  await expect.poll(() => kept(page)).not.toBe(before);
+  await page.reload();
+  await connected(page);
+  await expect(page.locator('[name=name]')).toHaveValue('Grace Brewster');
+  await expect(page.locator('[name=mail]')).toHaveValue('gb@example.org');
+  await expect(page.locator('.ui-form-notice')).toContainText('What you entered and had not saved is back.');
+  expect(await kept(page)).toMatch(/^[A-Za-z0-9+/=]{100,}$/);
+  await press(page, 'Discard');
+  await expect(page.locator('[name=name]')).toHaveValue('Grace');
+  await expect.poll(() => kept(page)).toBeNull();
+});
+
+test('what was entered outlives a restart of the server, and signing in again', async ({ page }) => {
+  const own = await start();
+  await signIn(page, 'ada', own.address);
+  await page.goto(`${own.address}/customers/1`);
+  await connected(page);
+  await page.fill('[name=name]', 'Augusta Ada');
+  await expect.poll(() => kept(page)).not.toBeNull();
+  // Sooner than the page would tell of it: it does so when it ends.
+  await page.fill('[name=mail]', 'king@example.org');
+  await expect(page.locator('.dirty').getByText('Mail')).toBeVisible();
+  await own.stop();
+  await page.waitForSelector('html[data-ui-remote=lost]');
+  await expect(page.locator('[name=name]')).toHaveValue('Augusta Ada');
+  const next = await start(own.port);
+  try {
+    await expect(page.locator('[name=user]')).toBeVisible({ timeout: 15000 });
+    await signIn(page, 'ada', own.address);
+    await page.goto(`${own.address}/customers/1`);
+    await connected(page);
+    await expect(page.locator('[name=name]')).toHaveValue('Augusta Ada');
+    await expect(page.locator('[name=mail]')).toHaveValue('king@example.org');
+    await press(page, 'Save');
+    await expect(page.locator('#customers')).toContainText('Augusta Ada');
+  } finally { await next.stop(); }
 });
 
 test('a browser that the server knows no more shows what the server answers now', async ({ page }) => {

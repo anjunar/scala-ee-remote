@@ -48,7 +48,7 @@ jobs:
         uses: ./.github/actions/sbt-downloads
 
       - name: The page's end, on the JVM and on Node.js, the test kit and the sample
-        run: sbt --server -batch "remote/testFull; remoteJS/testFull; remoteTestkit/testFull; sample/testFull"
+        run: sbt --server -batch "remote/testFull; remoteJS/testFull; remoteForms/testFull; remoteTestkit/testFull; sample/testFull"
 
   browsers:
     name: Chromium, Firefox, WebKit

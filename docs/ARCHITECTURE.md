@@ -23,7 +23,7 @@ class UiEndpoint(ui: RemoteUi) extends RemoteEndpoint(ui)
 head.bind(RemoteClient.script(src = s"/${RemoteClient.fileName}", socket = "/ui"))
 ```
 
-An application on Remote is one JVM project: pages of the browser's components, a server, and what the server has anyway, such as a database. It compiles nothing to JavaScript and has no REST interface between its page and its data. The browser gets one program of about 8 KB (Brotli; 10 KB with gzip), the same for every application, and that program knows no component and no application.
+An application on Remote is one JVM project: pages of the browser's components, a server, and what the server has anyway, such as a database. It compiles nothing to JavaScript and has no REST interface between its page and its data. The browser gets one program of about 9 KB (Brotli; 10 KB with gzip), the same for every application, and that program knows no component and no application.
 
 What it is good for, and what not: pages for people who are connected, forms, lists, administration, everything that shows a server's data. Not a page that has to work without a connection, that answers a pointer while it moves (drawing, games, dragging), or whose visitors are too many to keep a page of each in memory. There the components run in the browser, as they do without Remote, and they are the same components.
 
@@ -58,7 +58,7 @@ JSON messages over a WebSocket. Both directions are queues with numbers. The pag
 
 | From the browser | |
 |---|---|
-| `{"open": url, "token"?, "last"?, "cookies"?}` | First: a page at this address, or the one with this token, of which message `last` arrived. Of the cookies those alone in which lists keep their position |
+| `{"open": url, "token"?, "last"?, "state"?, "cookies"?}` | First: a page at this address, or the one with this token, of which message `last` arrived, and what the page before has left behind (16.12). Of the cookies those alone in which lists keep their position |
 | `{"n", "on", "type", "values"?, "news"?, "not"?, …}` | Event `n` at node `on`, or at the window where that is 0, with the control values that changed since the last one and what the watches tell (16.8), and what it says about keys, pointer and scroll position. `not` names the listeners on its way that it does not count for: a selector that it came from, or `""` for one that is still busy |
 | `{"n", "type": "#", "news"}` | What the watches tell, without an event |
 | `{"n", "url"}` | Back or Forward led here |
@@ -68,6 +68,7 @@ JSON messages over a WebSocket. Both directions are queues with numbers. The pag
 |---|---|
 | `{"n", "token", "tree", "renew"?, "do"}` | A whole page, and after how many milliseconds to come over a new connection (16.9). Nodes are counted in the order of the document, on both sides, so none needs its number in the message |
 | `{"n", "done"?, "do"?}` | Event `done` is finished; operations: insert or move, remove, text, attributes, styles, properties, listeners, address and back, scroll of the page and of an element, bring into sight, focus, cookie, a file to save, a watch and its end |
+| `{"keep": text}` | For the page that follows (16.12); nothing any more if it is empty |
 | `{"resumed": true, "done"}`, `{"failed": true}`, `{"pong": true}` | The page is still there; it cannot be made |
 
 * **An event brings the values along.** A handler that reads a control sees what the user saw when they clicked. Values are applied before the handlers run.
@@ -106,7 +107,7 @@ The router is the browser's (12.7) and its history that of the browser: a naviga
 ### 16.6 Lifetime
 
 * **A page lives as long as its connection, and `keepFor` longer** (30 seconds). A browser that comes back in time finds the page as it left it, what happened meanwhile included. Its components are disposed after that, with everything that they own.
-* **After it, or after a restart of the server, the page is made again** at the address the browser shows. What the user typed and had not saved is not lost: the program puts it into the controls of the new page and tells it as if it was typed again, for controls whose `name` is unique. State that is neither in the address, nor saved, nor in a control is gone. A deployment is a restart, so state worth keeping belongs into one of the three.
+* **After it, or after a restart of the server, the page is made again** at the address the browser shows. What the user typed and had not saved is not lost: the program puts it into the controls of the new page and tells it as if it was typed again, for controls whose `name` is unique. Other state is gone unless it is in the address or saved, or the page leaves it behind (16.12). A deployment is a restart.
 * **`caller`** of the endpoint says who is asking (16.9). A page is given back only to the caller who opened it, over a token of 192 random bits. Which origins may connect is the WebSocket deployment's to say: by default the server's own, so that no other site's page opens one with the visitor's cookies.
 * **`maxPages`** (10,000) limits the memory. A browser beyond it keeps the page as rendered and tries again.
 * **Several servers** need no shared state. A connection has to come back to its server only for the 30 seconds to be of use; otherwise it finds a new page.
@@ -187,7 +188,21 @@ A file goes by HTTP, beside the page's connection: messages keep their pace whil
 
 What was chosen in the first answer, before the program ran, is sent once the page is connected. A file that is on its way when the server restarts is lost, and the user chooses it again.
 
-### 16.12 Not in it
+### 16.12 What a page leaves behind
+
+A page ends with its components: after a reload, after `keepFor`, with the server. What its user has entered and not saved must not. Scala EE UI knows what that is (its 12.9): the entries of a form over a model, and every value that a component asks for with `remembered`. With `RemoteSettings.withStates` the page's browser keeps it, and the page that is made again begins with it.
+
+**The browser gets it soon after each change**, `{"keep": text}`, at the end of a turn and twice a second at the most; a page with large forms looks less often, so that this never takes more than a twentieth of its time. A page that ends says it once more, also when the server stops: `RemoteUi.close()` has to come before the connections are closed. So an orderly restart loses nothing that the page has heard of. The browser has it in the tab's `sessionStorage` and brings it along when it asks for a page, `{"open": url, "state": text}`.
+
+**It is for one address and one user.** A page takes only what was left at its own path. In a page, going on to another path ends it; one that is loaded anew leaves it alone until it has something itself, since it may be the page for signing in, on the way back. Who signs in as somebody else in the same tab gets nothing.
+
+**Nobody reads it but the server.** `EncryptedStates` closes it with AES-256-GCM and a secret of the application's, each state with a key of its own that is made from the secret and 16 random bytes, bound to the user and good for a day. What does not open is no state, and nothing is said of it. `RemoteStates` is the seam for another way.
+
+**A form compares.** `scala-ee-remote-forms` writes for each form what the model was and what differs since, by the application's JSON mapper. In the page that follows, a model that is what it was has the entries before its fields are there; one that has them already was saved; one that somebody else has changed meanwhile is shown as it is now, and the user decides, by the notice that the form has of itself. New rows of a list come back as well. The program leaves the fields of such a form alone (`data-ui-entries`), where it would type again what is on the screen otherwise. Without the module, `remembered` values come back, and in a page that is still on the screen the fields with a name, as ever.
+
+Never in it: a password, a code, a card's data, and any field with `Control.secret()`. It has 32,000 characters at the most, since the browser brings it in one message; beyond that the largest entry stays out. The first answer after a reload does not know it yet: what comes back is there when the page is connected.
+
+### 16.13 Not in it
 
 JavaFX, Android and iOS as a remote client. The protocol knows elements and attributes; for a toolkit it would need a vocabulary of its own. Pages that are part local and part remote. A page that moves to another server.
 

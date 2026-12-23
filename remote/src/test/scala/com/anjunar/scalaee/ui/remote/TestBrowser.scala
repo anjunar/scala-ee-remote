@@ -42,7 +42,7 @@ final class TestSession extends Session {
 object TestSession { private val numbers = new AtomicInteger }
 
 /** The browser's program as far as the protocol goes, over a [[Mirror]] instead of a document. */
-final class TestBrowser(ui: RemoteUi, val url: String = "/", who: Any = None, cookies: String = "") {
+final class TestBrowser(ui: RemoteUi, val url: String = "/", who: Any = None, cookies: String = "", state: String = "", token0: String = "") {
   val mirror                                     = new Mirror
   var session                                    = new TestSession
   var endpoint                                   = new TestEndpoint(ui, who)
@@ -54,8 +54,13 @@ final class TestBrowser(ui: RemoteUi, val url: String = "/", who: Any = None, co
   var confirms                                   = true
   val undone: mutable.ArrayBuffer[(Int, String)] = mutable.ArrayBuffer.empty
   val texts: mutable.ArrayBuffer[String]         = mutable.ArrayBuffer.empty
+  val kept: mutable.ArrayBuffer[String]          = mutable.ArrayBuffer.empty
 
-  tell(s"""{"open":"$url"${if (cookies.isEmpty) "" else s""","cookies":"$cookies""""}}""")
+  tell {
+    val hello = new JsonText().raw("{\"open\":").string(url)
+    Seq("cookies" -> cookies, "state" -> state, "token" -> token0).foreach((name, text) => if (text.nonEmpty) hello.raw(s",\"$name\":").string(text))
+    hello.raw('}').toString
+  }
 
   def tell(text: String): Unit = endpoint.message(text, session)
 
@@ -75,6 +80,7 @@ final class TestBrowser(ui: RemoteUi, val url: String = "/", who: Any = None, co
       done = number.asInstanceOf[Number].intValue
       undone.filterInPlace(_._1 > done)
     }
+    message.get("keep").foreach(kept += _.toString)
     if (message.contains("resumed")) {
       finish()
       undone.foreach((_, text) => tell(text))

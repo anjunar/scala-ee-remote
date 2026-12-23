@@ -1,6 +1,8 @@
 package com.anjunar.scalaee.ui.remote.sample
 
+import com.anjunar.scalaee.annotation.Priority
 import com.anjunar.scalaee.cdi.context.ApplicationScoped
+import com.anjunar.scalaee.cdi.event.{Observes, Shutdown}
 import com.anjunar.scalaee.cdi.inject.{Instance, Produces, Singleton}
 import com.anjunar.scalaee.cdi.se.SeContainerInitializer
 import com.anjunar.scalaee.reflection.{Reflection, TypeToken}
@@ -9,11 +11,13 @@ import com.anjunar.scalaee.servlet.container.{DeploymentInfo, Servlets}
 import com.anjunar.scalaee.servlet.http.{HttpFilter, HttpServlet, HttpServletRequest, HttpServletResponse}
 import com.anjunar.scalaee.servlet.{Authentication, DispatcherType, FilterChain}
 import com.anjunar.scalaee.ui.remote.cdi.{RemoteCdi, RemoteCdiHandshake}
-import com.anjunar.scalaee.ui.remote.{RemoteClient, RemoteEndpoint, RemoteFiles, RemoteSettings, RemoteUi}
+import com.anjunar.scalaee.ui.remote.forms.RemoteForms
+import com.anjunar.scalaee.ui.remote.{EncryptedStates, RemoteClient, RemoteEndpoint, RemoteFiles, RemoteSettings, RemoteUi}
 import com.anjunar.scalaee.ui.ssr.UiServer
 import com.anjunar.scalaee.websocket.ServerEndpoint
 import com.anjunar.scalaee.websocket.container.WebSocketDeploymentInfo
 
+import java.nio.file.Path
 import scala.concurrent.Await
 import scala.concurrent.duration.DurationInt
 
@@ -26,7 +30,7 @@ trait Pages {
 @ApplicationScoped class OpenPages(container: Instance[Any]) extends Pages {
   private val cdi = new RemoteCdi(container)
 
-  val ui: RemoteUi = new RemoteUi(visit => new Office(visit.url, visit.environment), RemoteSettings.default.withScope(cdi).withFiles("/files"))
+  val ui: RemoteUi = new RemoteUi(visit => new Office(visit.url, visit.environment), OpenPages.settings.withScope(cdi))
 
   def first(url: String, request: HttpServletRequest): String = {
     val scope       = cdi.first(request)
@@ -36,6 +40,17 @@ trait Pages {
     try "<!doctype html>" + Await.result(UiServer.renderToStringAsync(environment)(page)(using environment.executionContext), 10.seconds)
     finally scope.close()
   }
+
+  /** Before the server stops, which has priority 0: a page that ends gives its browser what the next one needs. */
+  def stop(@Observes @Priority(-1) event: Shutdown): Unit = ui.close()
+}
+
+private object OpenPages {
+
+  /** What was entered and not saved outlives the page. The secret for that is made with the first start. */
+  private val states = new RemoteForms(EncryptedStates.in(Path.of(System.getProperty("office.secret", "target/office.key"))))
+
+  val settings: RemoteSettings = RemoteSettings.default.withFiles("/files").withStates(states)
 }
 
 /** Where a browser is connected to its page. */

@@ -185,6 +185,9 @@ final class RemoteClient(
           message.token = token
           message.last = got
         }
+        // What the server had this tab keep for a page that is made again.
+        val state = kept(_.getItem(StateKey))
+        if (state != null) message.state = state
         write(message)
       },
       text =>
@@ -248,7 +251,11 @@ final class RemoteClient(
     if (isTrue(message.failed)) {
       // A page that lived a moment ago cannot be made any more: the server's own answer says why.
       if (last > 0) window.location.reload()
-    } else if (isTrue(message.resumed)) {
+    } else if (isDefined(message.keep)) kept { storage =>
+      if (message.keep == "") storage.removeItem(StateKey) else storage.setItem(StateKey, known(message.keep))
+      null
+    }
+    else if (isTrue(message.resumed)) {
       finish(message.done.asInstanceOf[Int])
       welcome()
     } else if (isDefined(message.n)) {
@@ -283,6 +290,11 @@ final class RemoteClient(
       if (backTo >= 0 && said == backAt) window.scrollTo(0, backTo.toInt)
       if (backTo < 0 || said != backAt || Math.abs(scrolled - backTo) < 2) backAt = 0
     }
+
+  /** A browser may have no storage for this site, or no room in it. */
+  private def kept(body: dom.Storage => String): String =
+    try body(window.sessionStorage)
+    catch { case _: Throwable => null }
 
   private def scrolled: Double = window.asInstanceOf[js.Dynamic].scrollY.asInstanceOf[Double]
 
@@ -737,7 +749,8 @@ final class RemoteClient(
     }
     found.forEach { (control, name) =>
       val edit = orNull(edits.get(name))
-      if (edit != null && control != null && !strictEquals(valueOf(control), edit.value)) {
+      // A form whose record has changed meanwhile has the user's entries, and the user decides.
+      if (edit != null && control != null && !strictEquals(valueOf(control), edit.value) && control.closest("[data-ui-entries=changed]") == null) {
         val target = control.asInstanceOf[js.Dynamic]
         if (isTick(control)) target.checked = edit.value else target.value = edit.value
         select(control, edit.chosen)
@@ -1093,6 +1106,7 @@ object RemoteClient {
     val tree: js.UndefOr[js.Array[js.Any]]
     val `do`: js.UndefOr[js.Array[js.Array[js.Any]]]
     val resumed: js.UndefOr[Boolean]
+    val keep: js.UndefOr[String]
     val failed: js.UndefOr[Boolean]
     val renew: js.UndefOr[Int]
   }
@@ -1112,6 +1126,7 @@ object RemoteClient {
   private final class Edit(val value: js.Any, val chosen: js.Array[Int])
 
   private final val StateAttribute = "data-ui-remote"
+  private final val StateKey       = "ui-remote-state"
   private final val HeadMarker     = "data-ui-head"
   private final val PingEvery      = 20000
 

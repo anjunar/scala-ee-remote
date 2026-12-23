@@ -51,7 +51,7 @@ What to know:
   (`database.live`), which brings the news to each.
 * **Handlers are the server's interface.** Check in them what the user may do. `visit.caller` says who is asking.
 * **Give controls a `name` that is unique in the page.** After a restart of the server a page is made again, and what was
-  typed is put back by name. Other state that has to survive belongs into the address or the database.
+  typed is put back by name. What else has to survive, and a reload too, is [below](#what-the-user-has-not-saved).
 * **Long lists belong into `tableView`, `virtualList` or `dataGrid`.** The server makes the rows that are seen and a screen
   of them on either side, whether there are fifty or a hundred thousand. With a `RemoteListProperty` it also reads no more
   than these. Its loader is a `Future`: let it read the database on a pool of your own, as a route's loader does, and give
@@ -118,6 +118,26 @@ text(upload.progress.map(_.fold("")(file => s"${file.name}: ${file.received * 10
 `upload.problem` says why a file has not come. A file may have 10 MB if `maxSize` says nothing else, and no more than the deployment's
 `maxEntitySize` lets through.
 
+## What the user has not saved
+
+A page that is made again, after a reload or a restart of the server, begins with what the user had entered in its forms and with
+every value that it asks for with `remembered`:
+
+```scala
+val states = new RemoteForms(EncryptedStates.in(Path.of("data", "remote.key")))     // the first start makes the file
+val ui     = new RemoteUi(page, RemoteSettings.default.withStates(states))
+
+val tab = remembered("customer.tab", Tab.Contacts)                                  // a Property like any other
+```
+
+The browser keeps it, encrypted, and only for the same user. Passwords, codes and card data are never in it. If somebody else has
+saved the record meanwhile, the form shows theirs and offers what was entered. `Form.saved()` tells a form that stays open that it
+is saved. `EncryptedStates` alone is enough for `remembered`; `RemoteForms`, in `scala-ee-remote-forms`, adds the forms over models and
+takes the application's `JsonMapper`, which entities that refer to others need: one that takes a reference as it is.
+
+Two servers behind one address need the same secret, and it belongs into no repository. Call `ui.close()` before the server stops, as the
+sample does: then a restart loses nothing.
+
 ## Testing a page
 
 `scala-ee-remote-testkit` uses a page as its user does, without a browser and without waiting times:
@@ -132,7 +152,7 @@ page.await(page.title == "Customers")
 ```
 
 A second window is `browser.open` again, another user another `TestBrowser`. `page.lose()` and `comeBack()` break the connection,
-`remake()` is a restart of the server. `field.attach(TestFile("new.csv", "text/csv", "..."))` chooses a file, and `page.takeFiles()`
+`remake()` is a restart of the server, `reload()` a reload. `field.attach(TestFile("new.csv", "text/csv", "..."))` chooses a file, and `page.takeFiles()`
 has those that the page gave. `TestPage(ui, "/new")` does without a server. The sample's
 [tests](sample/src/test/scala/com/anjunar/scalaee/ui/remote/sample/OfficeSpec.scala) show it all.
 
@@ -140,7 +160,7 @@ The design, with the reasons for it and what it costs, is in [docs/ARCHITECTURE.
 
 ## What it does not have
 
-The Remote on `master` has these, and this one does not: islands, dragging and windows that move, form states that the browser keeps encrypted over a reload, and `remoteCheck`.
+The Remote on `master` has these, and this one does not: islands, pages that sleep while nobody uses them, dragging and windows that move, and `remoteCheck`.
 
 ## Building from source
 
@@ -148,6 +168,7 @@ JDK 25 and sbt 2.1. The browser tests need Node.js and Playwright.
 
 ```
 sbt "remote/testFull; remoteJS/testFull"      the page's end, on the JVM and on Node.js
+sbt "remoteForms/testFull"                    what comes back in a form
 sbt "remoteTestkit/testFull; sample/testFull" the test kit, and with it an application on a server
 sbt "browserTests/fastLinkJS; sample/sampleClasspath"
                                               then in npm/browser-tests: npm install, npx playwright test

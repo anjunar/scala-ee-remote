@@ -42,6 +42,7 @@ final class TestPage private[testkit] (server: TestPage.Server, opened: String) 
   private var said   = 0
   private var done   = 0
   private val undone = mutable.ArrayDeque.empty[(Int, String)]
+  private var state  = ""
 
   // What the user has entered: what the page has not heard yet, and everything, for the page that is made again.
   private val typed = mutable.LinkedHashSet.empty[Element]
@@ -126,22 +127,39 @@ final class TestPage private[testkit] (server: TestPage.Server, opened: String) 
     */
   def remake(): Unit = {
     val _ = act { }
-    val before = token
-    disconnect(leaves = true)
+    leave()
     token = Unknown
     look()
-    waitFor("The page has not come again")(token != Unknown && token != before && undone.isEmpty || over)
+    waitFor("The page has not come again")(token != Unknown && undone.isEmpty || over)
+  }
+
+  /** The user loads the page again. What it remembers is there then, if the server's settings have it kept. */
+  def reload(): Unit = {
+    val _ = act { }
+    leave()
+    token = ""
+    edits.clear()
+    look()
+    waitFor("The page has not come again")(token.nonEmpty || over)
   }
 
   /** Closes the window. */
   def close(): Unit = {
+    leave()
     isAway = true
     over = true
-    disconnect(leaves = true)
   }
 
-  private def disconnect(leaves: Boolean = false): Unit = if (wire != null) {
-    if (leaves) wire.nn.send("""{"leave":1}""")
+  /** The page ends by that, and gives its browser what the next one needs. */
+  private def leave(): Unit = if (wire != null) {
+    val before = isAway
+    isAway = true
+    wire.nn.send("""{"leave":1}""")
+    waitFor("The page has not ended")(wire == null)
+    isAway = before
+  }
+
+  private def disconnect(): Unit = if (wire != null) {
     wire.nn.close()
     wire = null
     come = new LinkedBlockingQueue
@@ -364,6 +382,7 @@ final class TestPage private[testkit] (server: TestPage.Server, opened: String) 
     wire = server.connect(text => mine.add(text), code => mine.add(code))
     val hello = new JsonText().raw("{\"open\":").string(entries(entry)).raw(",\"cookies\":").string(server.cookies)
     if (token.nonEmpty) hello.raw(",\"token\":").string(token).raw(",\"last\":").number(got)
+    if (state.nonEmpty) hello.raw(",\"state\":").string(state)
     wire.nn.send(hello.raw('}').toString)
   }
 
@@ -398,6 +417,7 @@ final class TestPage private[testkit] (server: TestPage.Server, opened: String) 
         undone.dropWhileInPlace(_._1 <= done)
       }
       if (message.contains("failed")) throw new AssertionError(s"The page at ${entries(entry)} cannot be made. Its server's log says why.")
+      else if (message.contains("keep")) state = message("keep").toString
       else if (message.contains("resumed")) {
         finish()
         undone.foreach((_, event) => wire.nn.send(event))
@@ -407,7 +427,7 @@ final class TestPage private[testkit] (server: TestPage.Server, opened: String) 
         message.get("do").foreach(mirror.follow)
         got = number.asInstanceOf[Number].intValue
         wire.nn.send(s"""{"seen":$got}""")
-        again.foreach { (control, value) =>
+        again.filter((control, _) => formOf(control).forall(_.attribute("data-ui-entries") != "changed")).foreach { (control, value) =>
           control.properties(if (isTicked(control)) "checked" else "value") = value
           changed(control)
           happen(control, "change")

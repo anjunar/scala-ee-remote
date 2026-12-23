@@ -20,7 +20,6 @@ abstract class RemoteEndpoint(ui: RemoteUi) {
   // The connection's callbacks run one after the other.
   private var page: Option[RemotePage]             = None
   private var connection: Option[RemoteConnection] = None
-  private var leaves                               = false
 
   /** Who is asking, from the connection's handshake. A page is given back only to the caller who opened it: what is `==`
     * to the first answer. That is what a [[RemoteHandshake]] has read; without one nobody is told apart, and the page's
@@ -42,7 +41,7 @@ abstract class RemoteEndpoint(ui: RemoteUi) {
         if (message.has("ping")) { val _ = session.sendText("""{"pong":true}""") }
         else if (message.has("seen")) page.foreach(_.seen(message.int("seen")))
         else if (message.has("open")) open(message, session)
-        else if (message.has("leave")) leaves = true
+        else if (message.has("leave")) page.foreach(_.end())
         else if (message.has("n")) page.foreach(_.event(message.event))
         else refuse(session)
       case _ => refuse(session)
@@ -51,7 +50,7 @@ abstract class RemoteEndpoint(ui: RemoteUi) {
 
   @OnClose
   final def closed(): Unit =
-    try connection.foreach(gone => page.foreach(_.lost(gone, leaves)))
+    try connection.foreach(gone => page.foreach(_.lost(gone)))
     finally left()
 
   private def refuse(session: Session): Unit = session.close(CloseReason(CloseCodes.ProtocolError, "no message of a remote page"))
@@ -65,7 +64,7 @@ abstract class RemoteEndpoint(ui: RemoteUi) {
       connection = Some(here)
       page = Option(message.text("token")).filter(_.nonEmpty)
         .flatMap(ui.resume(_, message.int("last"), who, here))
-        .orElse(if (url.startsWith("/")) ui.open(url, message.text("cookies"), session, who, here) else None)
+        .orElse(if (url.startsWith("/")) ui.open(url, message.text("cookies"), message.text("state"), message.has("token"), session, who, here) else None)
       if (page.isEmpty) session.close(CloseReason(CloseCodes.TryAgainLater, "no page now"))
     }
 }

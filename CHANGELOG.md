@@ -15,9 +15,12 @@
 * **`scala-ee-remote-testkit`**: a page in a test, used as its user does it, with a server or without one.
 * **Files**: `RemoteFiles.download` gives one to the browser from a handler, the field `fileUpload` takes them from the user, with their
   progress. Both go by HTTP, through the servlet `RemoteFiles` below the path of `RemoteSettings.withFiles`.
+* **What was entered and not saved** is there again after a reload and after a restart: `RemoteSettings.withStates` has the browser keep it,
+  encrypted by `EncryptedStates`, for the same user and a day. `remembered` does it for any value, and `scala-ee-remote-forms` for the forms
+  over models: it tells whether somebody else has saved the record meanwhile. That one class is taken over from 0.9.0.
 * `sample`, an application with a sign-in on a server of its own: `sbt sample/run`.
 * It replaces everything that 0.9.0 has, whose interface is another one. Not there yet: islands, `scala-ee-remote-ember`,
-  dragging, the form states that the browser keeps encrypted, `remoteView` and
+  parked pages, dragging, `remoteView` and
   the plug-in.
 * It is not published. It builds with Scala EE UI as it will be in 1.3, at the commit that `build.sbt` names, not with 1.2.0, and
   must not be on one class path with `scala-ee-ui-remote`.

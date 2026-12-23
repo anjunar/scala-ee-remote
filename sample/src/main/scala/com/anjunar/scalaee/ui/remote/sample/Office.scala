@@ -21,11 +21,12 @@ import com.anjunar.scalaee.ui.html.Paragraph.paragraph
 import com.anjunar.scalaee.ui.html.TextComponent.text
 import com.anjunar.scalaee.ui.html.Ul.ul
 import com.anjunar.scalaee.ui.html.{DocumentHead, ElementComponent, HeadEntry, Html}
+import com.anjunar.scalaee.ui.memory.remembered
 import com.anjunar.scalaee.ui.remote.FileUpload.{accept, fileUpload, maxSize}
 import com.anjunar.scalaee.ui.remote.{RemoteClient, RemoteFiles, UploadProblem}
 import com.anjunar.scalaee.ui.router.RouterLink.routerLink
 import com.anjunar.scalaee.ui.router.{At, Page, PageContract, Router}
-import com.anjunar.scalaee.ui.statement.foreach
+import com.anjunar.scalaee.ui.statement.{foreach, when}
 
 import java.nio.charset.StandardCharsets.UTF_8
 import scala.concurrent.duration.DurationInt
@@ -87,10 +88,18 @@ final class Office(url: String, environment: UiEnvironment) extends Html {
     def customers: Page = section("Customers") {
       val customers = inject[Customers]
       val shown     = ListProperty(customers.all*)
+      // It is as the user has left it after a reload as well.
+      val showsMail = remembered("customers.mail", false)
       ul {
         id = "customers"
-        foreach(shown)(known => li { routerLink(OfficePages(_.customer(known.id))) { text(known.name) {} } })
+        foreach(shown) { known =>
+          li {
+            routerLink(OfficePages(_.customer(known.id))) { text(known.name) {} }
+            when(showsMail) { text(s" ${known.mail}") {} }
+          }
+        }
       }
+      press("Mail addresses")(showsMail.set(!showsMail.get))
       // Files go by HTTP. What is written is written in the browser's request for it, and not in the page.
       press("Export") {
         val all = customers.all

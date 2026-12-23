@@ -164,6 +164,52 @@ class OfficeSpec extends AnyFunSuite with BeforeAndAfterAll {
     page.close()
   }
 
+  test("what was entered and not saved is back after a reload and after a restart, and the user can drop it") {
+    val page = signedIn("ada").open("/customers/1")
+    page.field("Name").enter("Augusta")
+    page.reload()
+    assert(page.field("Name").value == "Augusta")
+    assert(page.text.contains("What you entered and had not saved is back."))
+    // Nobody has to be told where it never was away.
+    page.remake()
+    assert(page.field("Name").value == "Augusta")
+    assert(!page.text.contains("is back"))
+    page.reload()
+    page.button("Discard").click()
+    page.await(page.field("Name").value == "Ada")
+    page.reload()
+    assert(page.field("Name").value == "Ada" && !page.text.contains("is back"))
+    page.close()
+  }
+
+  test("where somebody else has saved the record meanwhile, nothing is written over") {
+    val customers = server.bean[Customers]
+    customers.save(Customer(0, "Mary", "mary@example.org"))
+    val id        = customers.all.find(_.name == "Mary").get.id
+    val page      = signedIn("ada").open(s"/customers/$id")
+    page.field("Name").enter("Marie")
+    customers.save(Customer(id, "Maria", "maria@example.org"))
+    page.remake()
+    assert(page.field("Name").value == "Maria")
+    assert(page.text.contains("This was changed in the meantime."))
+    page.button("Use my entries").click()
+    page.await(page.field("Name").value == "Marie")
+    assert(page.field("Mail").value == "maria@example.org")
+    page.button("Save").click()
+    page.await(page.title == "Customers")
+    assert(customers.find(id).contains(Customer(id, "Marie", "maria@example.org")))
+    page.close()
+  }
+
+  test("a page is as the user has left it") {
+    val page = signedIn("ada").open("/")
+    page.button("Mail addresses").click()
+    page.await(page.one("#customers").text.contains("ada@example.org"))
+    page.reload()
+    assert(page.one("#customers").text.contains("ada@example.org"))
+    page.close()
+  }
+
   private def waitUntil(isSo: => Boolean): Unit = {
     val until = System.nanoTime + 5_000_000_000L
     while (!isSo && System.nanoTime < until) Thread.sleep(10)

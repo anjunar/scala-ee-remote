@@ -6,6 +6,8 @@
 //                  for the browser tests, which run a page and its browser in one document.
 //   remote-client  the browser's program (16.4), the same for every application. Not published by itself.
 //   remote-cdi     scala-ee-remote-cdi: the contexts of CDI around a page (16.9). For the JVM.
+//   remote-forms   scala-ee-remote-forms: what was entered in a form over a model comes back in the page that is made again
+//                  (16.12). For the JVM.
 //   remote-testkit scala-ee-remote-testkit: a page in a test, used as its user does it, without a browser (16.10). For the JVM.
 //   sample         an application with a sign-in, on a server of its own: `sbt sample/run`. Its tests are those of the
 //                  whole way, from the browser's request to the page and back. Not published.
@@ -18,6 +20,7 @@
 //
 // Checks
 //   remote/testFull remoteJS/testFull   the page's end, on the JVM and on Node.js
+//   remoteForms/testFull                the entries of a form, against the record as it is by now
 //   remoteTestkit/testFull sample/testFull   the test kit, and with it the whole way on a server
 //   npm/browser-tests                   Playwright; needs browserTests/fastLinkJS and sample/sampleClasspath
 
@@ -57,6 +60,7 @@ lazy val servletV        = "1.1.1"
 lazy val cdiV            = "1.1.0"
 lazy val scalajsDomV     = "2.8.1"
 lazy val scalajsLibraryV = "1.23.0"
+lazy val mapperV         = "1.1.0"
 lazy val scalatestV      = "3.2.19"
 
 /** Scala EE UI with its islands and with the two openings, 1.3.0-SNAPSHOT. */
@@ -153,6 +157,21 @@ lazy val remoteCdi = project
     libraryDependencies += "com.anjunar" %% "scala-ee-servlet-cdi" % servletV
   )
 
+/** What was entered in a form over a model, for the page that is made again (16.12). */
+lazy val remoteForms = project
+  .in(file("remote-forms"))
+  .dependsOn(remote, ui("forms"))
+  .enablePlugins(ScalaEeReflectionPlugin)
+  .settings(
+    name            := "scala-ee-remote-forms",
+    notPublished,
+    reflectionScope := ReflectionScope.Annotated,
+    libraryDependencies ++= Seq(
+      "com.anjunar"   %% "scala-ee-json-mapper-time" % mapperV,
+      "org.scalatest" %% "scalatest"                 % scalatestV % Test
+    )
+  )
+
 /** A page in a test (16.10). */
 lazy val remoteTestkit = project
   .in(file("remote-testkit"))
@@ -166,7 +185,7 @@ lazy val remoteTestkit = project
 /** An application as one is written with Remote. */
 lazy val sample = project
   .in(file("sample"))
-  .dependsOn(remoteCdi, remoteTestkit % Test, ui("browser-router"), ui("browser-forms"))
+  .dependsOn(remoteCdi, remoteForms, remoteTestkit % Test, ui("browser-router"), ui("browser-forms"))
   .enablePlugins(ScalaEeCdiPlugin)
   .settings(
     name            := "scala-ee-remote-sample",
@@ -207,5 +226,5 @@ lazy val browserTests = project
 
 lazy val root = project
   .in(file("."))
-  .aggregate(remote, remoteJS, remoteClient, remoteCdi, remoteTestkit, sample, browserTests)
+  .aggregate(remote, remoteJS, remoteClient, remoteCdi, remoteForms, remoteTestkit, sample, browserTests)
   .settings(name := "scala-ee-remote-root", notPublished)
