@@ -24,5 +24,10 @@ The first version, a preview.
 * Islands: parts of a page that a program in the browser fills. `IslandCode` has the program and its style sheets, `RemoteSettings.addIslands` gives them
   out. A text of several megabytes goes in parts, and after that only what is new in it.
 * `scala-ee-remote-ember`: `emberInput(_.text)` is Ember's document editor as a field of a form.
+* `scala-ee-remote-testkit`: a page is used in a test as its user does it, without a browser, through a restart too, and with the deployment's
+  sign-in, services and files.
+* `sbt-scala-ee-remote`: `remoteCheck` finds calls into the browser and variables of an `object`, before `test`, `package` and `run`.
+* The document goes out with a strict content security policy, and what a page says of an element's style works under it.
+* The pages of a browser end when somebody else signs in within the same session.
 * `scala-ee-remote-player`: `remoteView`, a component that shows a remote page within a page that runs in the browser, at an
   address of its own or following the application's router.

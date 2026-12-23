@@ -1,6 +1,6 @@
 # Scala EE Remote: architecture
 
-Draft 0.5, 2026-12-23. A member of the Scala EE family: pages of Scala EE UI that run on the server, for a browser that
+Draft 0.6, 2026-12-23. A member of the Scala EE family: pages of Scala EE UI that run on the server, for a browser that
 shows them over a WebSocket. Decided by the owner on 2026-12-22. Ids: decisions `ADR-Rn`, budgets `B-Rn` (the plan's),
 evidence `E-Rn`.
 
@@ -10,8 +10,9 @@ player as a component. R4 (`docs/evidence/E-R4-navigation-services-files.md`): a
 lives as long as its user works, services from CDI, files. R5 (`docs/evidence/E-R5-pages-that-come-back.md`): a page that
 is built again with what its user had entered, after a restart, a release, a reload, or a tab that was hidden for long. R6
 (`docs/evidence/E-R6-tables-windows-gestures.md`): tables that scroll, columns and windows that are dragged. R7
-(`docs/evidence/E-R7-islands-and-ember.md`): parts of a page that run in the browser, the editor Ember as the first. Not there
-yet: the load test and the security review (R8). Nothing is released.
+(`docs/evidence/E-R7-islands-and-ember.md`): parts of a page that run in the browser, the editor Ember as the first. R8
+(`docs/evidence/E-R8-hardening.md`): tests without a browser, `remoteCheck`, `sbt dev`, a security review, the load test, a
+native image, phones. Nothing is released.
 
 ## 1. Purpose and scope
 
@@ -55,6 +56,8 @@ had entered, and the next page begins with it (5.4, 6.7).
 | `remote` | JVM | `scala-ee-remote` | 4, 5 and 7. Its JAR has the linked player |
 | `remote-cdi` | JVM | `scala-ee-remote-cdi` | 7.4, for a deployment with `scala-ee-servlet-cdi` |
 | `remote-ember` | JVM | `scala-ee-remote-ember` | 7.7. Its JAR has the linked editor |
+| `remote-testkit` | JVM | `scala-ee-remote-testkit` | 8.1, for the tests of an application |
+| `sbt-scala-ee-remote` | sbt 2 | `sbt-scala-ee-remote` | 8.2, `remoteCheck` for an application's build |
 | `player` | Scala.js | `scala-ee-remote-player` | 6, for an application with a client of its own |
 | `player-app` | Scala.js | no | The program that `remote`'s JAR has |
 | `ember-island` | Scala.js | no | The program that `remote-ember`'s JAR has |
@@ -69,7 +72,7 @@ A few things keep it small, and undoing one of them is easy to overlook: no `Map
 reaches, no interpolated number that brings the formatter, no `split`, which brings a regular expression's whole engine
 (7 KiB), no `sortBy`, which brings all of the collections (17 KiB), and texts read from the start as a plain JavaScript object.
 
-`META-INF/native-image` names the two resources for a GraalVM native image.
+`META-INF/native-image` names the two resources for a GraalVM native image (8.5).
 
 ## 4. The application's side
 
@@ -95,6 +98,7 @@ descriptions: built before, not changed afterwards.
 | `maxMessagesPerSecond` | 200 | On the average, twice as many at once. More is read later, not refused |
 | `busyWarning` | 10 s | 5.3 |
 | `document`, `title`, `styles` | | 4.3 |
+| `contentSecurityPolicy` | a strict one | 4.3. An empty text sends none |
 | `scopes` | none | What the pages run in besides, CDI for one (7.4) |
 | `maxFileSize`, `maxFilesSize`, `directory` | 10 MiB, 100 MiB, the system's | 7.5 |
 | `i18n`, `texts` | | The page's texts by language, and the player's own (6.4) |
@@ -125,9 +129,18 @@ Every address of the application answers `GET` with the same document: the playe
 the start of a page as JSON, and a line for browsers without scripts. An address asked for as something else than a document
 (`Sec-Fetch-Dest: image`, for one) is 404, so that a missing picture opens no page.
 
-There is no script and no style in the text, so that `script-src 'self'; style-src 'self'; connect-src 'self'` holds. It is
-`private, no-cache`: the browser may keep it for the way back, and asks before it shows it again. `setDocument` writes
+It is `private, no-cache`: the browser may keep it for the way back, and asks before it shows it again. `setDocument` writes
 another one around `head` and `body`.
+
+**It goes out with a strict policy**, and nobody has to think of it: `default-src 'self'`, pictures also from `data:` and `blob:`,
+no plug-ins, no other base, forms only to this server, and no other site may show it in a frame. There is no script and no
+style in the text. What a page says of an element's style, the player sets by the style's own interface, which a policy
+allows, and not as an attribute, which it refuses. So text that a stranger has brought in runs no script, whatever way it
+came. An application that needs something from elsewhere, a font or a map's pictures, says the whole policy with
+`setContentSecurityPolicy`; one whose proxy sends a policy says an empty text. Only an application that gives out an island
+which writes styles into the document (`IslandCode.withInlineStyles`, 7.6) gets `'unsafe-inline'` for styles, never for
+scripts. A document that shows a remote page within an application of the browser's (6.5) has that one's policy;
+`script-src 'self'; style-src 'self'; connect-src 'self'` is enough there. **ADR-R18.**
 
 A page at `/` answers every address that nobody else serves, files of the deployment included. An application gives its
 files a prefix of their own, as the template does.
@@ -267,7 +280,10 @@ log says so once.
 **Nobody reads it but this server.** It is encrypted (AES-256-GCM), with a key that is made for each page from the secret,
 and says for which application, user and path it is and until when. A state that is somebody else's is dropped without a word; one that is too old, or that was
 written with a secret this server does not have, is `lost`, and the player says that not everything could be restored. `setSecret(secret, before)` changes the
-secret without a loss. All servers of an application have the same one.
+secret without a loss.
+
+**Several servers behind one address** have the same secret, and a proxy that keeps a browser with one of them: its HTTP session is there, its pages are, and
+the ticket of its document is good there only. When that server goes, the next one builds the pages again as after a restart.
 
 **Never in it**: a password, a code that is good for once, a card's data (the field's `type` and `autocomplete` say so), and any other field with
 `Control.secret()`.
@@ -411,7 +427,9 @@ belongs to whoever has its name, which is 128 random bits and leaves the server 
 
 ### 7.2 The end of a login
 
-A page ends with its session. `RemotePages.end(session)` and `endUser(user)` are for a logout that keeps the session and for
+A page ends with its session. **And when somebody else signs in within the same one**: with the first request that has another
+user, the pages of the one before end with `login`. A request that has no user says nothing: its token may have run out, and the
+next one brings another. `RemotePages.end(session)` and `endUser(user)` are for a logout that keeps the session and for
 a user who is blocked.
 
 **A session lives as long as its user works.** A container counts requests, and what goes over a WebSocket is none: somebody
@@ -426,11 +444,13 @@ each action checks the rights itself, as a resource of a REST interface does.
 
 | Limit | |
 |---|---|
-| Pages of a browser, of the application | A hidden one is parked (5.5); the next gets `limit` where none can be |
+| Pages of a browser, of the application | A hidden one is parked (5.5); the next gets `limit` where none can be. Who comes without a session, which `anonymous` allows, is held by the second number only |
 | What a page keeps in its browser | 256 KiB; the server keeps nothing of it |
 | Nodes of a page | It ends with `limit`, and the log says so |
 | Messages | Read more slowly |
-| One message | `maxMessageSize`, 4 Mi characters; a frame 512 KiB |
+| One message | `maxMessageSize`, 4 Mi characters; a frame 512 KiB; a JSON value 200 levels |
+| Long texts that the page keeps of its fields | `maxMessageSize` for all of them together, else `large` |
+| Rows that a table makes | As many as go into 16 384 by 8192 pixels, however large a window the browser says it has |
 | Waiting for the page | 1 MiB |
 | On its way to the browser | 64 KiB, and Scala EE WebSocket ends the connection of a client that reads nothing |
 
@@ -480,6 +500,8 @@ turn of its own, when it is whole. It lies in `directory` until its field is gon
 | its size | `maxSize` of the field, else `maxFileSize`, and the deployment's `maxEntitySize` in any case |
 | all files of a page | `maxFilesSize` |
 | files offered and not loaded | 20 for a page |
+| files that a page has taken | 1000, empty ones too |
+| an export that is written while the browser loads | For one request at a time; another one for the same file gets 409 |
 
 Name and type are the browser's word. A name loses its directory, control characters and those that turn the direction of a
 text. `accept` refuses by name and type and proves nothing about the content.
@@ -506,6 +528,9 @@ of its own (6.5): a program that defines an element cannot be taken back, so it 
 
 **The application names what it gives out** (`addIslands`). A page with an island that is not named ends with `broken`, and the log says what is
 missing: found with the first look at the page, and not by a user in front of an empty box. Two different codes of one name are refused by `install`.
+
+**A program that writes `<style>` elements says so**, with `withInlineStyles`, and the applications that give it out get a policy that lets it (4.3). One
+that has its styles in a file, or in a style sheet that it constructs, needs nothing.
 
 **What an island says is a stranger's word**, as that of every field. Its value is a text, and whoever stores it reads it first.
 
@@ -540,16 +565,110 @@ browser does not send from another site without asking first; the application's 
 **A document that Ember cannot read is not shown** and not changed: the island says so in its place, and the page hears of it with the event `failed`.
 
 **What it does not do.** After a restart the document is there with every letter and the cursor where it was, and the editor begins anew: no undo of what was
-before. Two users in one document do not see each other; who saves last is told by the record's version. Ember writes some of its styles into the document
-by itself, which `style-src 'self'` refuses: that is a question for R8. The ribbon's style sheet is a file here and no part of it.
+before. Two users in one document do not see each other; who saves last is told by the record's version.
+
+**Ember writes some of its styles into the document by itself** (3.7), so an application that gives it out allows styles in the document (4.3). Its scripts
+are held as strictly as everywhere. Give it an application of its own (`setName`) if the others are to stay without it.
 
 ## 8. Checks
 
+### 8.1 A page in a test
+
+`scala-ee-remote-testkit` uses a page as its user does, without a browser and without a network, in the application's own process:
+
+```scala
+val page = RemoteTestKit.open(new Counter)
+page.field("Name").enter("Ada")
+page.button("Save").click()
+assert(page.text.contains("Saved"))
+page.resume()                                  // the server was started again
+```
+
+**Everything but the browser is the real thing**: the deployment with its sign-in and its container (`RemoteTestKit.deploy(info)`), the page's
+turns and its scope, the words, the batches, the state that goes out encrypted and comes back. In the browser's place is `Screen` of Scala EE UI
+(its ARCHITECTURE 16.9), which plays the same batches with the same player. So a test finds what a component's own test cannot: a value
+that does not survive a restart, a service that is not there in the second turn, a handler that asks the browser's event. **ADR-R19.**
+
+**A test does what a user can do.** It finds an element by what a user reads, and what nobody could click, because it is hidden, disabled or under
+nothing, is refused. A call returns when the page has heard and answered it; what comes later, `await` waits for. What fails in a handler fails the
+test. Besides there are `back`, `forward`, `attach` and `takeFiles` for files, `disconnect` and `reconnect` for the network, `resume` for a page that is built
+again, and `ending` for the reason with which one has ended.
+
+**What it does not have**: a layout, style sheets, the programs of islands, and a browser's own ideas about focus and events. That is for a few tests in browsers.
+
+### 8.2 What the compiler lets through
+
+A page on a server compiles against Scala EE UI, and that knows the browser. So `dom.window.alert` compiles, and fails when the first user comes there. And
+an `object` with a variable is a good place in a browser, where it has one user, and a leak between all users on a server.
+
+`remoteCheck`, of the plug-in `sbt-scala-ee-remote`, reads the class files of the application and of the modules it depends on in the same build, and finds
+
+- calls into `org.scalajs.dom` and `scala.scalajs.js`,
+- `preventDefault`, `raw` and `underlying`, which on a server come too late or have nothing to give,
+- variables, reactive values and mutable collections in an `object`.
+
+It runs before `test`, `package` and `run` (`remoteCheckOn`), and says the file, the line, why, and what to do instead. What is right nevertheless, a
+module that runs in both places and asks where it is, goes into `remoteCheckAllowed` with a reason, and an entry that nothing needs any more fails as well. **ADR-R20.**
+What it does not see is what a library does, and a collection of an `object` that is behind another type.
+
+### 8.3 While an application is written
+
+`sbt dev` of `sbt-scala-ee-dev` 1.2 builds, starts the server, and starts it again after each change. A page needs nothing for it: it is
+built again as after any restart (6.7), so the form that was half filled in is there, with the change. With `devCheck := remoteCheck.value` the findings
+of 8.2 are shown over the page. The template has both.
+
+### 8.4 Under load
+
+`load/run.ps1` starts the test server and `LoadRun`, whose users work as people in an office do: they search a customer among a thousand, letter by letter,
+open one, change the name and save. They speak the protocol and show nothing. The server has four P-cores of an i7-14700KF (8 threads) and 2 GiB, the users
+the E-cores. The page has a table of 25 rows with six columns.
+
+| | 1000 users at work | 5000 users at work |
+|---|---|---|
+| Events a second | 1595 | 7866 |
+| Processors of the server's | 0.43 | 1.49 |
+| The answer, median / 99 % / the last | 0.2 / 1.9 / 30 ms | 0.3 / 44 / 93 ms |
+| Memory for a page | 156 KiB | 155 KiB |
+| To the browser for an event | 1.1 KB | 1.1 KB |
+| Threads of the server's | 22 | 22 |
+
+**One browser that floods** gets through some 230 messages a second and not more, and 1000 others at work do not feel it: their median stays at 0.2 ms, 99 % at
+2.2. The line that is read more slowly is its own (7.3).
+
+**When the network goes for 2000 at once**, all of them have their page back over another connection 0.6 s after they begin to ask, the same page with
+what is in it. The system refuses some hundred connections of so many in one moment, and the player asks again after a pause that is not the same for all.
+
+**Pages leave nothing.** 10 000 are opened, used and closed, 2000 a second, and the server has as much memory in use as before. That needs what the test
+found: with CDI, each request and each page left some 700 bytes in the container, in Scala EE Servlet 1.0.0 and 1.1.0 too. It is corrected
+here and in Scala EE UI; Servlet's correction is written and waits for a release of its own. Without it a server of 50 000 HTTP requests a day keeps 35 MB a day until it ends.
+
+The numbers are from a machine on which other builds ran now and then. The medians repeat; 1000 users took between 0.35 and 0.69 processors, and the last
+answers are the machine's more than the server's (E-R8).
+
+### 8.5 As a native image
+
+The test server with everything in it, CDI, forms, files and the editor Ember, is built by `npm/browser-tests/native.mjs` in a minute and is one file of 63 MiB. It needed no
+configuration but the names of files: the modules name theirs, and **an application names the programs of its own islands** in a `reachability-metadata.json`.
+Whoever forgets it reads that at the start. The same browser tests pass against it, all 76 in Chromium.
+
+| 1000 users at work, 2 GiB | Native image | JVM |
+|---|---|---|
+| Listens after | 0.11 s | 0.72 s |
+| The machine's memory, at the start / at most | 31 / 417 MiB | 216 / 891 MiB |
+| The answer, median / 99 % / the last | 0.3 / 84 / 240 ms | 0.3 / 12 / 51 ms |
+
+The difference at the end is the garbage collector: a native image on Windows has the serial one, which stops all pages while it works. `--gc=G1` is for Linux.
+
+### 8.6 The checks of this repository
+
 | Check | What |
 |---|---|
-| `remoteTests/testFull` | The server's end over real sockets: visitors that keep to the protocol, and others. sbt 2's `test` leaves out what it takes for unchanged |
-| `npm/browser-tests` | The player and the server in Chromium, Firefox and WebKit, with a network between them that a test cuts, delays or silences, and a server that it stops, kills and starts |
-| `npm/browser-tests/template.mjs` | The template as somebody gets it: a copy, `sbt run`, a browser |
+| `remoteTests/testFull` | The server's end over real sockets: visitors that keep to the protocol, and others; and the test kit. sbt 2's `test` leaves out what it takes for unchanged |
+| `sbtScalaEeRemote/testFull`, `remoteTests/remoteCheck` | What `remoteCheck` finds and what it does not; the test application by its own rules |
+| `npm/browser-tests` | The player and the server in Chromium, Firefox and WebKit, with a network between them that a test cuts, delays or silences, and a server that it stops, kills and starts; as a phone with a finger too. Each document has its policy (4.3), and a check fails when the browser has refused something |
+| `npm/browser-tests/native.mjs` | The same server as a native image, for the same checks (8.5) |
+| `npm/browser-tests/template.mjs`, `dev.mjs` | The template as somebody gets it: a copy, its test, `sbt run`, a browser; and `sbt dev` with a change while a form is half filled in |
+| `load/run.ps1` | 8.4 |
 | `playerCheck` | B-R1, and the size of the editor |
 | `reflectionCheck` | No reflection at run time in the published JARs |
 
@@ -574,6 +693,9 @@ by itself, which `style-src 'self'` refuses: that is a question for R8. The ribb
 | ADR-R15 | Long messages go in parts, each of them answered | Larger frames: on a slow line the connection would count as lost in the middle of one; or a value over HTTP, which would arrive before or after the events around it |
 | ADR-R16 | An island is a custom element with a text for a value, and its program a file that the application names | Components that run on both sides, which would need the application's classes in the browser and a build with Scala.js; or any script by its address, which a strict policy refuses and nobody finds when it is gone |
 | ADR-R17 | The editor is a module of its own with its program in the JAR | In the player, which would grow by twenty times for pages that have no document; or left to each application, which would then need Scala.js |
+| ADR-R18 | The document has a strict policy by default, and an island that needs more says so | No policy and a sentence in the documentation, which nobody reads before the first finding; or `'unsafe-inline'` for everybody because one editor needs it |
+| ADR-R19 | A page's test runs in the application's own process, by the protocol's messages, with a browser that is none | Playwright for everything, which needs a server, a port and seconds for each test; or a test of the component alone, which passes where the page fails after a restart or by the wire |
+| ADR-R20 | `remoteCheck` reads class files, and what it finds stops the tests, the package and the run | A rule in the documentation; or a check of the sources, which does not see what a macro or an `inline` has put there |
 
 ## Appendix: revisions
 
@@ -584,3 +706,4 @@ by itself, which `style-src 'self'` refuses: that is a question for R8. The ribb
 | 0.3 | 2026-12-22 | Package R5: 5.4, what a page leaves behind; 5.5, a page nobody uses; 5.6, the end of the server; 6.7, a page that is built again; the words `state`, `hidden`, `visible` and `left`, the reason `parked`; the settings for it; ADR-R5 anew, ADR-R10 to ADR-R13 |
 | 0.4 | 2026-12-22 | Package R6: 6.8 new, what follows the pointer; 1, what it is not for; 3, the player's size; ADR-R14 |
 | 0.5 | 2026-12-23 | Package R7: 7.6 new, islands; 7.7 new, the editor Ember; 5.2, long messages in parts, `large`, what `lost` says; 5.4, a state that is not all; 4.1, `islands`, `maxMessageSize`; ADR-R15 to ADR-R17 |
+| 0.6 | 2026-12-23 | Package R8: 8 anew, tests without a browser, `remoteCheck`, `sbt dev`, load, native image; 4.3, the document's policy; 7.2 and 7.3, what the security review changed; 5.4, several servers; ADR-R18 to ADR-R20 |

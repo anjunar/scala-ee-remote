@@ -151,7 +151,8 @@ that should not either says `Control.secret()`. The form's notice is `div.ui-for
 RemoteSettings().setSecretFile(Path.of("data", "remote.key"))    // the first start makes the file; keep it out of the repository
 ```
 
-Two servers behind one address need the same secret. Without one everything works but the restart.
+Two servers behind one address need the same secret, and a proxy that keeps a browser with one of them, as its session does anyway. Without a secret
+everything works but the restart.
 
 **Entities of Scala EE ORM need a mapper** that takes references as they are:
 
@@ -173,6 +174,57 @@ A reference that the user had changed comes back with its id and is not loaded: 
 
 A page that has to go on without its user, a display on a wall for one, says so: `Remote.keepOpen()` in a component keeps the
 page running for as long as the component is there.
+
+## Testing a page
+
+`scala-ee-remote-testkit` uses a page as its user does, without a browser and in milliseconds:
+
+```scala
+libraryDependencies += "com.anjunar" %% "scala-ee-remote-testkit" % "0.9.0-SNAPSHOT" % Test
+
+val page = RemoteTestKit.open(new Counter)
+page.button("One more").click()
+assert(page.text.contains("1"))
+page.resume()                                       // the server was started again
+```
+
+`RemoteTestKit.deploy(info)` starts a whole deployment, with its sign-in and its services:
+
+```scala
+val browser = site.browser()
+browser.post("/login", "user=ada&password=…")
+val page = browser.open("/customers/42")
+page.field("Name").enter("Ada Lovelace")
+page.button("Save").click()
+page.await(page.address == "/customers")
+```
+
+It has no layout and no style sheets. How a page looks, and what an editor in it does, is for a few tests in browsers.
+
+## What compiles and does not run
+
+Scala EE UI knows the browser, so `dom.window.alert` compiles for the server too. And a `var` in an `object`, harmless in a browser, belongs to all users
+at once on a server. The plug-in finds both, before `test`, `package` and `run`:
+
+```scala
+addSbtPlugin("com.anjunar" % "sbt-scala-ee-remote" % "0.9.0-SNAPSHOT")          // project/plugins.sbt
+
+lazy val server = project.enablePlugins(ScalaEeRemotePlugin)
+
+remoteCheckAllowed += RemoteAllowed("shop.Rates", "cache", because = "the same for everybody, and safe for threads")
+```
+
+With `sbt-scala-ee-dev`, `sbt dev` shows a change in the browser some seconds after it was saved, with the form as it was filled in. The template has both.
+
+## Security
+
+- **The document has a strict content security policy** by itself: scripts, styles and connections from this server only, no frame of another site's.
+  `setContentSecurityPolicy` changes it, for a font from elsewhere for one. Ember needs styles in the document, so an application that gives it out allows
+  those.
+- **Each action checks the user's rights.** A page stays open for long, and keeps what it was opened with.
+- **A logout ends the pages** when it ends the session, and so does another user who signs in within it. One that keeps the session calls
+  `RemotePages.end(session)`.
+- **`setAnonymous(true)` is for pages that anybody may open**: each costs memory, and `setMaxPages` is what holds them.
 
 ## Settings
 
@@ -219,6 +271,9 @@ An application that is only shown this way needs no documents of its own: `setDo
 | A page that is built again after a restart, a release, a reload or a longer absence | works in the same browsers |
 | How large an element is, whether it is seen, the focus and scrolling, asked and told by the page | works in the same browsers |
 | Parts that run in the browser, and Ember's document editor as one of them | work in the same browsers |
+| Tests without a browser, `remoteCheck`, `sbt dev` | work |
+| A server as a GraalVM native image | works, the editor too, tried on Windows: it listens after 0.1 s and takes half of the memory; its pauses are longer |
+| Phones | work as Playwright has them, a Pixel in Chromium and an iPhone in WebKit; nobody has tried one in the hand |
 
 The design, with the reasons for it, is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -230,7 +285,8 @@ JDK 25 and sbt 2.1. The browser checks need Node.js and Playwright.
 sbt remoteTests/testFull                                           the server's end
 sbt "playerCheck; reflectionCheck"                                 the player's size, reflection at run time
 sbt "remoteTests/testServerClasspath; playerTests/fastLinkJS"      then in npm/browser-tests: npx playwright test
-sbt publishAllLocal                                                then in npm/browser-tests: node template.mjs
+sbt publishAllLocal                                                then in npm/browser-tests: node template.mjs, node dev.mjs
+sbt remoteTests/testServerClasspath                                then load/run.ps1 work 1000 30, or in npm/browser-tests: node native.mjs
 ```
 
 It builds on Scala EE UI 1.3, which is not released either: its `publishLocal` comes before.
