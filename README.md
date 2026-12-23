@@ -168,6 +168,8 @@ Any custom element will do. One in Scala.js is filled with `IslandElement.define
 
 A field may hold long texts: of one that the server knows it gets only what is new. `RemoteSettings.withLongestText` is the limit, 4 million
 characters for all long texts of a page. The page of a browser that tells more ends, and `data-ui-remote` at the document's root is `over`.
+`withMostText` is the limit for all pages together, 64 million characters: who finds no room keeps the text in the browser, which tells it
+again later. A page's first 65,536 characters are not counted, so that forms work whatever others do.
 
 ## What the user has not saved
 

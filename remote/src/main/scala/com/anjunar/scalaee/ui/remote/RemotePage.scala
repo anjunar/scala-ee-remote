@@ -46,6 +46,9 @@ private[remote] object RemoteConnection {
 
   /** The browser has told more than the page takes, and would again: it stays as it is, for the user to copy what is there. */
   val TooLong: CloseCode = CloseCodes.TooBig
+
+  /** There is no room now, for a page or for its long texts. The browser tries again later. */
+  val Full: CloseCode = CloseCodes.TryAgainLater
 }
 
 /** A page that lives here for one browser (16.2 to 16.6): its tree, the messages that the browser has not confirmed, and
@@ -74,6 +77,7 @@ private[remote] final class RemotePage(
   private val tree        = new RemoteTree(() => wake(), task => dispatcher.execute { () => if (!isEnded) environment.run("frame")(task()) })
   private val root        = new RemoteRoot(tree, visit.url, cookies, this)
 
+  private val texts       = new ui.TextRoom
   private val states      = ui.settings.states.map(new PageStates(_, userOf(caller), state, isKnown, () => root.browserUrl.get))
 
   private var component: AbstractComponent | Null  = null
@@ -207,6 +211,7 @@ private[remote] final class RemotePage(
         if (isShown && connection != null) states.foreach(keep)
         isEnded = true
         ui.ended(this)
+        val _ = texts.holds(0)
         val mounted = component
         component = null
         if (mounted != null) environment.run("end of a page")(mounted.nn.dispose())
@@ -335,7 +340,8 @@ private[remote] final class RemotePage(
       }
       // What was done before the connection broke is told again, as the browser cannot know.
       val isNext = isShown && !isEnded && message.number == done + 1
-      if (isNext && !message.values.forall(tree.typed(_, _, ui.settings.longestText))) end(RemoteConnection.TooLong)
+      if (isNext && !(message.values.forall(tree.typed(_, _)) && tree.toldAtLength <= ui.settings.longestText)) end(RemoteConnection.TooLong)
+      else if (isNext && !texts.holds(tree.toldAtLength)) end(RemoteConnection.Full)
       else if (isNext) {
         isInEvent = true
         // One batch for all that the browser has looked at.

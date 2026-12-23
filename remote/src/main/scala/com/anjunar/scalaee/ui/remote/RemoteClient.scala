@@ -16,8 +16,8 @@ object RemoteClient {
   /** The program: about 15 KB on its way, compressed. */
   def source: String = RemoteClientSource.parts.mkString
 
-  /** `scala-ee-ui-remote-<hash>.js`, where the hash is the program's. */
-  def fileName: String = s"scala-ee-ui-remote-${RemoteClientSource.hash}.js"
+  /** `scala-ee-remote-<hash>.js`, where the hash is the program's. */
+  def fileName: String = s"scala-ee-remote-${RemoteClientSource.hash}.js"
 
   /** The head's entry for the program at `src`, which connects to the [[RemoteEndpoint]] at the path `socket`, at once or
     * when its user is there. [[RemoteUi.waking]] answers what is good for whom.

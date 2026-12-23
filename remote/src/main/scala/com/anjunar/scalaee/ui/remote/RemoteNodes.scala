@@ -265,7 +265,7 @@ private[remote] final class RemoteElement(name: String, tree: RemoteTree) extend
     */
   private def isIsland: Boolean                      = tagName.indexOf('-') > 0
   override private[ui] def pacesEvents: Boolean      = isIsland
-  private def isControl: Boolean                     = isIsland || isOneOf(tagName, Controls)
+  private[remote] def isControl: Boolean             = isIsland || isOneOf(tagName, Controls)
 
   override def on(eventName: String)(handler: UiEvent => Unit): Subscription = on(eventName, EventRule.any)(handler)
 

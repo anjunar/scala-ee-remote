@@ -268,6 +268,7 @@ object RemoteFixtures {
   @JSExport def cut(reachable: Boolean): Unit = bench.cut(reachable)
   @JSExport def reach(): Unit                 = bench.reach()
   @JSExport def shut(): Unit                  = bench.shut()
+  @JSExport def end(code: Int): Unit          = bench.end(code)
 
   /** What a new note begins with. */
   @JSExport def draft(text: String): Unit = world.draft = text

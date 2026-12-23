@@ -6,6 +6,7 @@ import com.anjunar.scalaee.ui.component.{AbstractComponent, UiEnvironment}
 import com.anjunar.scalaee.websocket.Session
 
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import scala.concurrent.duration.DurationInt
 import scala.jdk.CollectionConverters.*
 import scala.util.control.NonFatal
@@ -47,6 +48,7 @@ final class RemoteUi(page: RemoteVisit => AbstractComponent, val settings: Remot
   private val pages            = new ConcurrentHashMap[String, RemotePage]
   private val shared           = new ConcurrentHashMap[String, RemoteUi.Shared]
   private val lock             = new Object
+  private val longTexts        = new AtomicLong
   private var sweeping: Subscription | Null = null
   @volatile private var closed = false
 
@@ -114,6 +116,22 @@ final class RemoteUi(page: RemoteVisit => AbstractComponent, val settings: Remot
 
   private[remote] def sharedAs(name: String): Option[RemoteUi.Shared] = Option(shared.get(name))
 
+  /** What a page has of long texts, or a connection of a message on its way, of the room that there is for those of all. It has some for
+    * itself, so that nobody who fills the rest keeps the others from what forms usually hold.
+    */
+  private[remote] final class TextRoom {
+    private var taken = 0L
+
+    /** Whether there is room for `characters`, instead of those before. */
+    def holds(characters: Long): Boolean = {
+      val more = math.max(0, characters - RemoteUi.OwnText) - taken
+      // The longest message of a page alone always fits.
+      val fits = longTexts.addAndGet(more) <= math.max(settings.mostText, 2L * settings.longestText) || more <= 0
+      if (fits) taken += more else { val _ = longTexts.addAndGet(-more) }
+      fits
+    }
+  }
+
   /** While pages live, those are ended that nobody came back to or whose session has ended, and connections closed that
     * nothing is heard from.
     */
@@ -128,6 +146,9 @@ final class RemoteUi(page: RemoteVisit => AbstractComponent, val settings: Remot
 
 object RemoteUi {
   private val SweepEvery = 2.seconds
+
+  /** So many characters of long texts each page has room for, however many the others have. */
+  private final val OwnText = 64 * 1024
 
   /** Something of a page's that is asked for by HTTP. */
   private[remote] final class Shared(val page: RemotePage, val what: Any)

@@ -23,7 +23,7 @@ class UiEndpoint(ui: RemoteUi) extends RemoteEndpoint(ui)
 head.bind(RemoteClient.script(src = s"/${RemoteClient.fileName}", socket = "/ui"))
 ```
 
-An application on Remote is one JVM project: pages of the browser's components, a server, and what the server has anyway, such as a database. It compiles nothing to JavaScript and has no REST interface between its page and its data. The browser gets one program of about 13 KB (Brotli; 15 KB with gzip), the same for every application, and that program knows no component and no application.
+An application on Remote is one JVM project: pages of the browser's components, a server, and what the server has anyway, such as a database. It compiles nothing to JavaScript and has no REST interface between its page and its data. The browser gets one program of about 13 KB (Brotli; 15 KB with gzip), the same for every application. It knows no application, and of the components two alone, tables and windows, whose columns and edges follow the pointer (16.15).
 
 What it is good for, and what not: pages for people who are connected, forms, lists, administration, everything that shows a server's data. Not a page that has to work without a connection, that answers a pointer while it moves (drawing, games), or that very many people use at the same moment: a page of each is in memory while they do (16.14). There the components run in the browser, as they do without Remote, and they are the same components.
 
@@ -84,7 +84,7 @@ A connection that the server closes says with its code what follows. The browser
 * **An event brings the values along.** A handler that reads a control sees what the user saw when they clicked. Values are applied before the handlers run.
 * **The server knows what the user typed.** A value that comes back as the same is no operation, so an answer never overwrites what was typed after it.
 * **A slow browser is not flooded.** After eight messages that it has not confirmed, changes wait on the server and shrink to their last state.
-* **What arrives is not trusted.** An event counts only at a node that the browser has, that listens for it and that is not disabled; a message that is none of these ends the connection. What a page shows and what its handlers do is decided on the server, so a page needs no second check of rights for an interface behind it. Its handlers are the interface, and check what they are given: `required` in a form is checked by the browser only, a validated form on the server.
+* **What arrives is not trusted.** An event counts only at a node that the browser has, that listens for it and that is not disabled; a message that is none of these ends the connection. Nor does it take room for nothing (16.6). What a page shows and what its handlers do is decided on the server, so a page needs no second check of rights for an interface behind it. Its handlers are the interface, and check what they are given: `required` in a form is checked by the browser only, a validated form on the server.
 
 ### 16.4 The browser's side
 
@@ -124,6 +124,7 @@ The router is the browser's (12.7) and its history that of the browser: a naviga
 * **After it, or after a restart of the server, the page is made again** at the address the browser shows. What the user typed and had not saved is not lost: the program puts it into the controls of the new page and tells it as if it was typed again, for controls whose `name` is unique. Other state is gone unless it is in the address or saved, or the page leaves it behind (16.12). A deployment is a restart.
 * **`caller`** of the endpoint says who is asking (16.9). A page is given back only to the caller who opened it, over a token of 192 random bits. Which origins may connect is the WebSocket deployment's to say: by default the server's own, so that no other site's page opens one with the visitor's cookies.
 * **`maxPages`** (10,000) limits the memory. A browser beyond it keeps the page as rendered and tries again, one with a page for everybody only when its user wants something (16.14).
+* **What a browser tells takes no more room than it may.** Until it has a page a connection takes 200,000 characters, enough for an address, cookies and what the page before has left behind (16.12), and it is closed after 30 seconds without one. A page remembers long texts of its fields alone, `longestText` of them (4 million characters), and all pages together `mostText` (64 million), a message on its way included. Each has 65,536 for itself beyond that, so that nobody who fills the room keeps the others from their forms. The page of whoever is told that there is no room ends with 1013: its browser keeps what was written, and tells it to another page after some seconds. An address of more than 16,384 characters is none. A limit of pages for each caller does not exist yet; the number of connections is the server's to limit (`ServerOptions.MaxConnections`).
 * **Several servers** need no shared state. A connection has to come back to its server only for the 30 seconds to be of use; otherwise it finds a new page.
 
 **Threads.** A page has one turn at a time (12.5). A handler runs in a batch, in which nothing may wait, and Scala EE ORM refuses to load there. Work that waits is left to `RemoteUi.later`:
@@ -142,7 +143,19 @@ It runs in the page's next turn, outside a batch, after the browser has been tol
 
 ### 16.7 What it costs
 
-Measured (E-UI23) with the template's application, a list and forms on SQLite: a page is about 90 KB of heap on the server and 10 KB more for each row of a list with a box and a link in it, so a page with 20 rows is 0.3 MB and one with 200 is 2 MB; 2,000 pages open in 3 to 5 seconds; a change by one user is shown by all 2,000 after about 0.4 s, by another window after 2 to 42 ms. Long lists therefore belong into one of the virtual ones (16.8), whose rows are three screens however long they are: a table over 100,000 rows of SQLite, 14 of them seen, is 1.7 MB per page, and 2.8 MB after a jump into its middle, which shows its rows after 0.1 to 0.2 s (E-UI24). As a native image the application is 45 MB and needs no configuration. A local application pays nothing: `scala-ee-ui-remote` is an artifact of its own, and the browser module has gained a few methods for it (B-UI10).
+Measured on 2026-12-23, on JDK 25, with 200 pages over real WebSocket connections, as what the heap holds after a full collection:
+
+| A page | Heap on the server |
+|---|---|
+| A table over 100,000 rows, 14 of them seen | 640 KiB, and 950 KiB after a jump into its middle |
+| The sample's first page: signed in, CDI, a list, a form's field | 100 KiB |
+| A form with four fields in a document with a router, without its connection | 47 KiB |
+| One row of a list, text alone | 0.7 KiB |
+| Parked (16.14) | nothing |
+
+A connection is 50 KiB of it, most of that the buffers of Scala EE HTTP. Two fifths of the table are the properties of its cells and what binds them, which are the same in every page of the browser's own. So 1,000 tables that are used at the same moment are a gigabyte, and `maxPages` is to be chosen by the heap. Long lists belong into one of the virtual ones (16.8), whose rows are three screens however long they are.
+
+The records of the first version, E-UI23 and E-UI24, have 1.7 and 2.8 MB for the same table, because a row of it had about 76 properties then and has some 30 now. How fast it is they say still: 2,000 pages open in 3 to 5 seconds, a change by one user is shown by all 2,000 after about 0.4 s, by another window after 2 to 42 ms. As a native image their application is 45 MB and needs no configuration. A local application pays nothing: Remote is an artifact of its own, and the browser module has gained a few methods for it (B-UI10).
 
 ### 16.8 Sizes and positions: the virtual lists
 
@@ -226,7 +239,7 @@ An editor, a map, a chart: what draws at the speed of the hand runs in the brows
 
 **It is asked for its value when somebody needs it.** To write down a document takes longer than a key. So the value goes when the pause of the island's listener is over, half a second for an `islandInput`, or with what the user does next; not with a scroll, or with a size that has changed.
 
-**A long text goes once.** From 1024 characters on, both sides remember the text that a field came with, or that the browser told last. Of the next one it says how much of the beginning and of the end is as it was, and what is new between them, `[node, start, end, text]`: a sentence that is typed into a document of a megabyte is a message of a sentence. That is so for every field. A message of more than 16,000 characters comes in parts, `+…`, and the last as `=…`; the page answers each, so that nobody takes the connection for dead over a slow line, and no deployment has to raise the limit of its WebSocket. `RemoteSettings.longestText` is how much the long texts of a page may be altogether, 4 million characters. Beyond that the page ends with 1009, and the browser does not come again, since it would say the same: `data-ui-remote` is `over`, and what was written can be copied.
+**A long text goes once.** From 1024 characters on, both sides remember the text that a field came with, or that the browser told last. Of the next one it says how much of the beginning and of the end is as it was, and what is new between them, `[node, start, end, text]`: a sentence that is typed into a document of a megabyte is a message of a sentence. That is so for every field. A message of more than 16,000 characters comes in parts, `+…`, and the last as `=…`; the page answers each, so that nobody takes the connection for dead over a slow line, and no deployment has to raise the limit of its WebSocket. `RemoteSettings.longestText` is how much the long texts of a page may be altogether, 4 million characters. Beyond that the page ends with 1009, and the browser does not come again, since it would say the same; for all pages together there is another limit, beyond which it does (16.6): `data-ui-remote` is `over`, and what was written can be copied.
 
 **A page that is made again leaves the island standing.** After a restart of the server it goes on as it is, with its cursor and what can be undone, and the new page gets its value. After a reload it is filled anew, and has its text if the form has (16.12).
 

@@ -3,7 +3,7 @@ package com.anjunar.scalaee.ui.browsertests
 import com.anjunar.scalaee.ui.component.AbstractComponent
 import com.anjunar.scalaee.ui.remote.client.{Pipe, RemoteClient}
 import com.anjunar.scalaee.ui.remote.{RemoteEndpoint, RemoteUi, RemoteVisit}
-import com.anjunar.scalaee.websocket.{CloseCodes, CloseReason, Session}
+import com.anjunar.scalaee.websocket.{CloseCode, CloseCodes, CloseReason, Session}
 import org.scalajs.dom
 
 import scala.collection.mutable
@@ -90,6 +90,9 @@ final class RemoteBench(make: RemoteVisit => AbstractComponent) {
     session.foreach(_.close())
   }
   def reach(): Unit = isReachable = true
+
+  /** The server ends the connection for the reason that `code` is. */
+  def end(code: Int): Unit = session.foreach(_.close(CloseReason(CloseCode(code))))
 
   /** The server starts anew: it knows nothing of the pages it had. */
   def restart(): Unit = {

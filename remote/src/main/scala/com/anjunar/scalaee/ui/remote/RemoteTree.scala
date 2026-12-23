@@ -74,9 +74,10 @@ private[remote] final class RemoteTree(wake: () => Unit, private[remote] val aft
   def element(number: Int): Option[RemoteElement] = known.get(number).collect { case element: RemoteElement => element }
 
   /** The browser's user has made `told` of a field: a text, a choice, or what is new in a text that was long. Answers `false` where that
-    * cannot be, or where the user's long texts are more than `most` characters altogether by now.
+    * cannot be. The text of a field that is locked is remembered as well: its browser tells what is new since then. Of what is no field
+    * nothing is.
     */
-  def typed(number: Int, told: Any, most: Int): Boolean = element(number).forall { field =>
+  def typed(number: Int, told: Any): Boolean = element(number).filter(_.isControl).forall { field =>
     val value = told match {
       case part: Edited => texts.get(number).flatMap(part.in)
       case whole        => Some(whole)
@@ -88,8 +89,11 @@ private[remote] final class RemoteTree(wake: () => Unit, private[remote] val aft
       case _                                              => ()
     }
     value.foreach(field.typed)
-    value.nonEmpty && texts.iterator.map((at, text) => if (fromPage(at)) 0L else text.length.toLong).sum <= most
+    value.nonEmpty
   }
+
+  /** How many characters the long texts have altogether that the user has told. */
+  def toldAtLength: Long = texts.iterator.map((at, text) => if (fromPage(at)) 0L else text.length.toLong).sum
 
   /** How many nodes the browser has. */
   def size: Int = known.size

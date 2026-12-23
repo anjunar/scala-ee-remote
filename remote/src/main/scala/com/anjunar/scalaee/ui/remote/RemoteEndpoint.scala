@@ -1,8 +1,10 @@
 package com.anjunar.scalaee.ui.remote
 
+import com.anjunar.scalaee.property.Subscription
 import com.anjunar.scalaee.ui.browser.Engine
-import com.anjunar.scalaee.websocket.{CloseCode, CloseCodes, CloseReason, OnClose, OnMessage, Session}
+import com.anjunar.scalaee.websocket.{CloseCode, CloseCodes, CloseReason, OnClose, OnMessage, OnOpen, Session}
 
+import scala.concurrent.duration.{DurationInt, FiniteDuration}
 import scala.util.control.NonFatal
 
 /** The endpoint through which browsers show the pages of `ui` (docs/ARCHITECTURE.md 16.3):
@@ -13,7 +15,8 @@ import scala.util.control.NonFatal
   * }}}
   *
   * It is a WebSocket endpoint like any other: made for each connection by the deployment's factory, with the handshake,
-  * the origins and the limits of the deployment. What a browser says at once has no more than 48 KiB.
+  * the origins and the limits of the deployment. What a browser says at once has no more than 48 KiB. The methods for the
+  * connection's events are all here: an application has [[caller]] and [[left]].
   */
 abstract class RemoteEndpoint(ui: RemoteUi) {
 
@@ -21,8 +24,11 @@ abstract class RemoteEndpoint(ui: RemoteUi) {
   private var page: Option[RemotePage]             = None
   private var connection: Option[RemoteConnection] = None
 
-  /** What is there of a message that comes in parts. */
+  /** What is there of a message that comes in parts, and the room that it takes. */
   private var parts = new java.lang.StringBuilder
+  private val room  = new ui.TextRoom
+
+  private var patience = Subscription.empty
 
   /** Who is asking, from the connection's handshake. A page is given back only to the caller who opened it: what is `==`
     * to the first answer. That is what a [[RemoteHandshake]] has read; without one nobody is told apart, and the page's
@@ -33,22 +39,33 @@ abstract class RemoteEndpoint(ui: RemoteUi) {
   /** The connection is over, however it ended. Runs once, last. The page may live on, for another connection. */
   protected def left(): Unit = ()
 
+  /** How long a connection may be there without asking for a page. A browser asks at once. */
+  private[remote] def waitsFor: FiniteDuration = 30.seconds
+
+  @OnOpen
+  final def opened(session: Session): Unit =
+    patience = Engine.after(waitsFor)(session.close(CloseReason(RemoteConnection.Full, "nobody has asked for a page")))
+
   @OnMessage
   final def message(text: String, session: Session): Unit = {
     page.foreach(_.heardFrom())
     if (!text.startsWith(RemoteEndpoint.Part) && !text.startsWith(RemoteEndpoint.LastPart)) take(text, session)
-    // Written as JSON a text may be twice as long.
-    else if (parts.length + text.length > 2L * ui.settings.longestText) session.close(CloseReason(RemoteConnection.TooLong, "more than a page takes"))
+    else if (parts.length + text.length > mostNow) session.close(CloseReason(RemoteConnection.TooLong, "more than a page takes"))
+    else if (!room.holds(parts.length + text.length)) session.close(CloseReason(RemoteConnection.Full, "no room for long texts now"))
     else {
       val _ = parts.append(text, 1, text.length)
       if (text.startsWith(RemoteEndpoint.Part)) pong(session)
       else {
         val whole = parts.toString
         parts = new java.lang.StringBuilder
+        val _ = room.holds(0)
         take(whole, session)
       }
     }
   }
+
+  /** How long a message may be: written as JSON a text may be twice as long. Who has no page yet asks for one, and has no text to tell. */
+  private def mostNow: Long = if (page.isEmpty) RemoteEndpoint.MostAtFirst else 2L * ui.settings.longestText
 
   /** The browser hears that somebody is there, also while a long message is on its way. */
   private def pong(session: Session): Unit = { val _ = session.sendText("""{"pong":true}""") }
@@ -75,23 +92,27 @@ abstract class RemoteEndpoint(ui: RemoteUi) {
   }
 
   @OnClose
-  final def closed(): Unit =
+  final def closed(): Unit = {
+    patience.close()
+    val _ = room.holds(0)
     try connection.foreach(gone => page.foreach(_.lost(gone)))
     finally left()
+  }
 
   private def refuse(session: Session): Unit = session.close(CloseReason(CloseCodes.ProtocolError, "no message of a remote page"))
 
   private def open(message: RemoteEndpoint.Message, session: Session): Unit =
     if (page.nonEmpty) refuse(session)
     else {
-      val url  = message.text("open")
+      patience.close()
+      val url  = message.short("open")
       val here = new RemoteEndpoint.Connection(session)
       val who  = caller(session)
       connection = Some(here)
       page = Option(message.text("token")).filter(_.nonEmpty)
         .flatMap(ui.resume(_, message.int("last"), who, here))
-        .orElse(if (url.startsWith("/")) ui.open(url, message.text("cookies"), message.text("state"), message.has("token"), session, who, here) else None)
-      if (page.isEmpty) session.close(CloseReason(CloseCodes.TryAgainLater, "no page now"))
+        .orElse(if (url.startsWith("/")) ui.open(url, message.short("cookies"), message.text("state"), message.has("token"), session, who, here) else None)
+      if (page.isEmpty) session.close(CloseReason(RemoteConnection.Full, "no page now"))
     }
 }
 
@@ -126,6 +147,14 @@ private object RemoteEndpoint {
 
   private final val PartLength = 16000
 
+  /** What asks for a page: an address, cookies, and what the last page has left behind, 32,000 characters of any script, encrypted and
+    * written in Base64.
+    */
+  private final val MostAtFirst = 200_000
+
+  /** How long that may be which a page keeps of its browser for as long as it lives. */
+  private final val MostShort = 16 * 1024
+
   /** A message with its members, whatever they are: a browser can send anything. */
   final class Message(members: Map[?, ?]) {
     private val all = members.asInstanceOf[Map[String, Any]]
@@ -136,6 +165,9 @@ private object RemoteEndpoint {
       case Some(text: String) => text
       case _                  => ""
     }
+
+    /** An address or the cookies: too long a one is none. */
+    def short(name: String): String = Some(text(name)).filter(_.length <= MostShort).getOrElse("")
 
     def int(name: String): Int = all.get(name).fold(0)(whole)
 
@@ -158,7 +190,7 @@ private object RemoteEndpoint {
           case Vector(number, start, end, text: String) => whole(number) -> new Edited(whole(start), whole(end), text)
         },
         news = list("news").collect { case told: Vector[?] if told.nonEmpty => whole(told.head) -> told.tail.map(real) },
-        url = Some(text("url")).filter(_.startsWith("/")),
+        url = Some(short("url")).filter(_.startsWith("/")),
         bubbles = !flag("alone"),
         key = text("key"),
         button = if (flag("button")) int("button") else -1,

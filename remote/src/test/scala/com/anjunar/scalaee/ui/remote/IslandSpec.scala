@@ -167,4 +167,85 @@ class IslandSpec extends AsyncFunSuite {
       _        = (1 to 6).foreach(_ => if (browser.session.isOpen) browser.tell("+" + "x" * 16_000))
     } yield assert(browser.session.closed.exists(_.code == CloseCodes.TooBig))
   }
+  test("before there is a page, a message is no longer than one that asks for a page") {
+    val ui       = new RemoteUi(_ => new Document(text("page") {}))
+    val asking   = new TestSession
+    val flooding = new TestSession
+    val state    = "s" * 131_200
+    val endpoint = new TestEndpoint(ui, None)
+    RemoteEndpoint.inParts(s"""{"open":"/","state":"$state"}""").foreach(endpoint.message(_, asking))
+    val other = new TestEndpoint(ui, None)
+    val taken = (1 to 1000).takeWhile { _ => other.message("+" + "x" * 16_000, flooding); flooding.isOpen }.size
+    assert(asking.isOpen && ui.size == 1)
+    assert(taken == 12 && flooding.closed.exists(_.code == CloseCodes.TooBig))
+  }
+
+  test("a connection that asks for no page is none for long") {
+    val ui      = new RemoteUi(_ => new Document(text("page") {}))
+    def connect(): (RemoteEndpoint, TestSession) = {
+      val endpoint = new RemoteEndpoint(ui) { override private[remote] def waitsFor = 50.millis }
+      val session  = new TestSession
+      endpoint.opened(session)
+      (endpoint, session)
+    }
+    val (_, silent)        = connect()
+    val (pinging, pings)   = connect()
+    val (asking, asks)     = connect()
+    pinging.message("""{"ping":1}""", pings)
+    asking.message("""{"open":"/"}""", asks)
+    for {
+      _ <- until(!silent.isOpen && !pings.isOpen)
+    } yield assert(silent.closed.exists(_.code == CloseCodes.TryAgainLater) && asks.isOpen)
+  }
+
+  test("a text is a field's, and one that the page has locked meanwhile goes on from there when it is open again") {
+    var note: IslandInput = null
+    for {
+      browser <- open(RemoteSettings.default.withLongestText(5000)) { note = islandInput("a-note", "note", standalone = true) {}; text("not a field") {} }
+      shown    = browser.mirror.find("a-note").head
+      // What no browser tells is not kept either: it would be too much.
+      _        = values(browser, browser.mirror.find("body").head, s"\"${"x" * 6000}\"")
+      _        = values(browser, browser.mirror.find("body").head, "6000,0,\"x\"")
+      _        = values(browser, shown, s"\"${"a" * 2000}\"")
+      _        = note.environment.dispatcher.turn(note.editableProperty.set(false))
+      _       <- until(browser.read().mirror.find("a-note").head.properties("readOnly") == true)
+      _        = values(browser, shown, "2000,0,\"b\"")
+      _        = assert(note.value.get == "a" * 2000)
+      _        = note.environment.dispatcher.turn(note.editableProperty.set(true))
+      _       <- until(browser.read().mirror.find("a-note").head.properties("readOnly") != true)
+      _        = values(browser, shown, "2001,0,\"c\"")
+    } yield assert(note.value.get == "a" * 2000 + "bc" && browser.session.isOpen)
+  }
+
+  test("the long texts of all pages have a limit, but for what each page has room for by itself") {
+    val ui = new RemoteUi(_ => new Document({ val _ = islandInput("a-note", "note", standalone = true) {} }), RemoteSettings.default.withLongestText(200_000).withMostText(400_000))
+    def tell(browser: TestBrowser, length: Int): Unit = values(browser, browser.mirror.find("a-note").head, s"\"${"x" * length}\"")
+    val browsers = Vector.fill(5)(new TestBrowser(ui))
+    for {
+      _ <- until(browsers.forall(_.read().trees > 0))
+      _  = browsers.take(3).foreach(tell(_, 190_000))
+      _  = assert(browsers.forall(_.session.isOpen))
+      // There is no room for a fourth, nor for a long message on its way, but for a usual text.
+      _  = tell(browsers(3), 190_000)
+      _  = assert(browsers(3).session.closed.exists(_.code == CloseCodes.TryAgainLater) && ui.size == 4)
+      _  = tell(browsers(4), 60_000)
+      _  = (1 to 4).foreach(_ => browsers(4).tell("+" + "x" * 16_000))
+      _  = assert(browsers(4).session.isOpen)
+      _  = (1 to 4).foreach(_ => if (browsers(4).session.isOpen) browsers(4).tell("+" + "x" * 16_000))
+      _  = assert(browsers(4).session.closed.exists(_.code == CloseCodes.TryAgainLater))
+      _  = browsers(4).endpoint.closed()
+      // Who leaves, or makes a text shorter, makes room.
+      _  = browsers(0).tell("""{"leave":1}""")
+      _  = tell(browsers(1), 2000)
+      next = Vector.fill(2)(new TestBrowser(ui))
+      _ <- until(next.forall(_.read().trees > 0))
+      _  = next.foreach(tell(_, 190_000))
+    } yield assert(next.forall(_.session.isOpen))
+  }
+
+  test("no page is kept at an address that is longer than any") {
+    val ui      = new RemoteUi(_ => new Document(text("page") {}))
+    val browser = new TestBrowser(ui, url = "/" + "x" * 20_000)
+    assert(browser.session.closed.exists(_.code == CloseCodes.TryAgainLater) && ui.size == 0)
+  }
 }

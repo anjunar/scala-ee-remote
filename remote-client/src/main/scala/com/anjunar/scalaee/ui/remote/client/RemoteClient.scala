@@ -327,6 +327,7 @@ final class RemoteClient(
         },
       code =>
         if (way == mine) {
+          val wasMet = isMet
           way = 0
           isUp = false
           isMet = false
@@ -349,7 +350,9 @@ final class RemoteClient(
             state("over")
           } else {
             state("lost")
-            // Longer each time, and not for everybody at once after a restart of the server.
+            // Longer each time, and not for everybody at once after a restart of the server. Where there was no room for the long texts of a
+            // page, there is none a moment later.
+            if (code == Full && wasMet && losses < 5) losses = 5
             val pause = Math.min(250 * Math.pow(2, losses), 15000) * (0.5 + Math.random())
             losses += 1
             window.setTimeout(() => come(), pause)

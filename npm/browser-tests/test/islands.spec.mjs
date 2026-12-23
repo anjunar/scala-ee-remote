@@ -178,3 +178,15 @@ test('more than the page takes is told once, and stays to be copied', async ({ p
   await page.waitForTimeout(600);
   expect(await page.evaluate(() => [remoteFixtures.told(0).length, document.querySelector('#note > div').textContent.length])).toEqual([made, 4.5 * 1024 * 1024]);
 });
+
+test('where the server has no room for a long text now, it stays and is told again after a while', async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => { Math.random = () => 0; remoteFixtures.end(1013); });
+  await page.waitForSelector('html[data-ui-remote=lost]');
+  const before = await page.evaluate(() => remoteFixtures.told(0).length);
+  await paste(page, 'x'.repeat(3000));
+  await page.waitForTimeout(1500);
+  expect(await page.evaluate(() => remoteFixtures.told(0).length)).toBe(before);
+  await connected(page);
+  await expect.poll(() => held(page)).toBe('x'.repeat(3000));
+});

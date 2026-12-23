@@ -202,9 +202,9 @@ class RemoteTreeSpec extends AnyFunSuite {
     // One that comes later is no other.
     pair.tree.root.insertBefore(other, None)
     pair.update()
-    assert(pair.tree.typed(2, new Edited(4, text.length - 5, "er "), most = 10_000))
+    assert(pair.tree.typed(2, new Edited(4, text.length - 5, "er ")) && pair.tree.toldAtLength == text.length + 2)
     assert(field.property[String]("value").contains("longer " + text.drop(5)))
-    assert(!pair.tree.typed(3, new Edited(8999, 0, "yz"), most = 10_000))
+    assert(pair.tree.typed(3, new Edited(8999, 0, "yz")) && pair.tree.toldAtLength == text.length + 2 + 9001)
     assert(other.property[String]("value").contains("x" * 8999 + "yz"))
   }
 

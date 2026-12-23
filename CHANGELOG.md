@@ -28,6 +28,10 @@
   first sign of its user, or when they want something of it, and gets what they had entered and clicked before. `RemoteUi.waking` chooses by who
   is there and how many. A page that nobody uses for a while is thrown away, `RemoteSettings.withParking` says after how long, and made again when
   its user is back. `RemoteUi.keepOpen()` keeps one running.
+* **What a browser tells has a limit in every place.** A connection that has no page yet takes no more than one that asks for a page needs,
+  and is closed after 30 seconds. A page remembers long texts of its fields alone. `RemoteSettings.withMostText` is how much all pages may have
+  of them altogether, 64 million characters, not counting 65,536 for each.
+* The browser's program is called `scala-ee-remote-<hash>.js`.
 * **Columns and windows are dragged**, in the browser itself: a table's column by its edge and its header, a window by its bar, its edges and corners.
   Two clicks on the edge of a column fit it to its content. Windows are placed by the browser and stay in sight. The page hears where everything
   is in the end.
