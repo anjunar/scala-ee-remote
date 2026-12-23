@@ -49,7 +49,7 @@ What to know:
   `on("keydown", Keys("ArrowDown").prevent)`: when a handler on the server runs, the browser has long acted.
 * **A `Property` belongs to one page.** What several pages show together each reads for itself, best from a live query
   (`database.live`), which brings the news to each.
-* **Handlers are the server's interface.** Check in them what the user may do. `RemoteEndpoint.caller` says who is asking.
+* **Handlers are the server's interface.** Check in them what the user may do. `visit.caller` says who is asking.
 * **Give controls a `name` that is unique in the page.** After a restart of the server a page is made again, and what was
   typed is put back by name. Other state that has to survive belongs into the address or the database.
 * **Long lists belong into `tableView`, `virtualList` or `dataGrid`.** The server makes the rows that are seen and a screen
@@ -72,12 +72,35 @@ What to know:
 * The browser's own objects are not there: no `dom.window`, nothing to drag. What does not work for that reason is listed
   in [the architecture](docs/ARCHITECTURE.md), 16.4.
 
+## Sessions, signing out and CDI
+
+`@ServerEndpoint(value = "/ui", configurator = classOf[RemoteHandshake])` ties a page to the browser's HTTP session and to the
+user who is signed in. A handler signs out with `HttpSession.invalidate()`: every page of the session ends, and its browser
+loads the document again. It is the same when the session runs out, when somebody else signs in within it, and for the pages
+that `ui.end(...)` names. While the user does something, the session stays alive.
+
+`scala-ee-remote-cdi` adds the contexts of CDI. A component injects as in any page, `inject[T]`; request-scoped beans live as long as
+the page, session-scoped ones are those of the browser's session:
+
+```scala
+@ApplicationScoped class OpenPages(container: Instance[Any]) extends Pages {
+  private val cdi = new RemoteCdi(container)
+  val ui          = new RemoteUi(visit => new Office(visit.url), RemoteSettings.default.withScope(cdi))
+}
+
+@ServerEndpoint(value = "/ui", configurator = classOf[RemoteCdiHandshake])
+class UiEndpoint(pages: Pages) extends RemoteEndpoint(pages.ui)
+```
+
+`cdi.first(request)` surrounds the first answer in the same way. A whole application with all of it is in
+[sample](sample/src/main/scala/com/anjunar/scalaee/ui/remote/sample): `sbt sample/run`, then http://127.0.0.1:8080, with any name
+to sign in.
+
 The design, with the reasons for it and what it costs, is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## What it does not have
 
-The Remote on `master` has these, and this one does not: islands, files up and down, CDI in a page, dragging and windows that
-move, form states that the browser keeps encrypted over a reload, a test kit, and `remoteCheck`.
+The Remote on `master` has these, and this one does not: islands, files up and down, dragging and windows that move, form states that the browser keeps encrypted over a reload, a test kit, and `remoteCheck`.
 
 ## Building from source
 
@@ -85,7 +108,8 @@ JDK 25 and sbt 2.1. The browser tests need Node.js and Playwright.
 
 ```
 sbt "remote/testFull; remoteJS/testFull"      the page's end, on the JVM and on Node.js
-sbt browserTests/fastLinkJS                   then in npm/browser-tests: npm install, npx playwright test
+sbt "browserTests/fastLinkJS; sample/sampleClasspath"
+                                              then in npm/browser-tests: npm install, npx playwright test
 ```
 
 ## Licence

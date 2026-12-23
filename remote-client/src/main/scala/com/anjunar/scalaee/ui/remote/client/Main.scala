@@ -23,19 +23,43 @@ object Main {
     else begin()
   }
 
+  // How many times in a row the server was there, but refused the connection.
+  private var refusals = 0
+
   private def connect(
       path: String,
       opened: js.Function0[Unit],
       received: js.Function1[String, Unit],
-      ended: js.Function0[Unit]
+      ended: js.Function1[Int, Unit]
   ): Pipe = {
     // The address of the page's own origin, with `ws` for `http` and `wss` for `https`.
     val address = new dom.URL(path, dom.document.location.href)
     address.protocol = if (address.protocol == "https:") "wss:" else "ws:"
     val socket = new dom.WebSocket(address.href)
-    socket.onopen = _ => opened()
+    var isRefused = true
+    socket.onopen = _ => {
+      isRefused = false
+      refusals = 0
+      opened()
+    }
     socket.onmessage = event => received(event.data.asInstanceOf[String])
-    socket.onclose = _ => ended()
+    // A browser does not say why there is no connection. If the server answers for the page's address all the same, and that
+    // twice, it has refused it: the session may have ended while the computer slept.
+    socket.onclose = event =>
+      if (!isRefused) ended(event.code)
+      else
+        dom.window.asInstanceOf[js.Dynamic]
+          .fetch(dom.document.location.href, js.Dynamic.literal(method = "HEAD", redirect = "manual"))
+          .`then`(
+            (response: js.Dynamic) => {
+              refusals = if (response.status.asInstanceOf[Int] < 500) refusals + 1 else 0
+              ended(if (refusals > 1) RemoteClient.Refused else event.code)
+            },
+            (_: js.Any) => {
+              refusals = 0
+              ended(event.code)
+            }
+          )
     new Pipe {
       def send(text: String): Unit = socket.send(text)
       def close(): Unit            = socket.close()

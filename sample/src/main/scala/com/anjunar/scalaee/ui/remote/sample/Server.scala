@@ -1,0 +1,119 @@
+package com.anjunar.scalaee.ui.remote.sample
+
+import com.anjunar.scalaee.cdi.context.ApplicationScoped
+import com.anjunar.scalaee.cdi.inject.{Instance, Produces, Singleton}
+import com.anjunar.scalaee.cdi.se.SeContainerInitializer
+import com.anjunar.scalaee.reflection.{Reflection, TypeToken}
+import com.anjunar.scalaee.servlet.cdi.{DeploymentCustomizer, ServerStartup, ServletCdiExtension}
+import com.anjunar.scalaee.servlet.container.{DeploymentInfo, Servlets}
+import com.anjunar.scalaee.servlet.http.{HttpFilter, HttpServlet, HttpServletRequest, HttpServletResponse}
+import com.anjunar.scalaee.servlet.{Authentication, DispatcherType, FilterChain}
+import com.anjunar.scalaee.ui.remote.cdi.{RemoteCdi, RemoteCdiHandshake}
+import com.anjunar.scalaee.ui.remote.{RemoteClient, RemoteEndpoint, RemoteSettings, RemoteUi}
+import com.anjunar.scalaee.ui.ssr.UiServer
+import com.anjunar.scalaee.websocket.ServerEndpoint
+import com.anjunar.scalaee.websocket.container.WebSocketDeploymentInfo
+
+import scala.concurrent.Await
+import scala.concurrent.duration.DurationInt
+
+/** The pages that are open, and the first answer of each. */
+trait Pages {
+  def ui: RemoteUi
+  def first(url: String, request: HttpServletRequest): String
+}
+
+@ApplicationScoped class OpenPages(container: Instance[Any]) extends Pages {
+  private val cdi = new RemoteCdi(container)
+
+  val ui: RemoteUi = new RemoteUi(visit => new Office(visit.url, visit.environment), RemoteSettings.default.withScope(cdi))
+
+  def first(url: String, request: HttpServletRequest): String = {
+    val scope       = cdi.first(request)
+    val environment = scope.environment(UiServer.environment())
+    val page        = new Office(url, environment)
+    scope.provide(page)
+    try "<!doctype html>" + Await.result(UiServer.renderToStringAsync(environment)(page)(using environment.executionContext), 10.seconds)
+    finally scope.close()
+  }
+}
+
+/** Where a browser is connected to its page. */
+@ServerEndpoint(value = "/ui", configurator = classOf[RemoteCdiHandshake])
+class UiEndpoint(pages: Pages) extends RemoteEndpoint(pages.ui)
+
+/** Who is signed in, as any application of servlets has it: a form, and the session. Nobody else gets further than here. */
+private object SignIn extends HttpFilter {
+  private val User = "user"
+
+  override protected def doFilter(request: HttpServletRequest, response: HttpServletResponse, chain: FilterChain): Unit =
+    request.getSession(false).flatMap(_.getAttribute(User)).map(_.toString) match {
+      case Some(user) =>
+        request.setAuthentication(Authentication(user, Authentication.FormAuth, Set("staff")))
+        chain.doFilter(request, response)
+      case None if request.method == "POST" && request.servletPath == "/sign-in" =>
+        request.getSession().setAttribute(User, request.getParameter("user").filter(_.nonEmpty).getOrElse("somebody"))
+        response.sendRedirect("/")
+      case None if request.getHeader("Upgrade").nonEmpty => response.sendError(HttpServletResponse.SC_FORBIDDEN)
+      case None                                          =>
+        response.contentType = "text/html; charset=utf-8"
+        response.setHeader("Cache-Control", "no-store")
+        response.writer.write(
+          """<!doctype html><html lang="en"><title>Sign in</title><form method="post" action="/sign-in"><label>Name <input name="user" autofocus></label> <button>Sign in</button></form></html>"""
+        )
+    }
+}
+
+/** The first answer of each page, and the program that takes over from there. */
+private final class Documents(pages: Pages) extends HttpServlet {
+  override protected def doGet(request: HttpServletRequest, response: HttpServletResponse): Unit =
+    if (request.servletPath == s"/${RemoteClient.fileName}") {
+      response.contentType = "text/javascript; charset=utf-8"
+      response.setHeader("Cache-Control", "public, max-age=31536000, immutable")
+      response.writer.write(RemoteClient.source)
+    } else {
+      response.contentType = "text/html; charset=utf-8"
+      response.setHeader("Cache-Control", "no-store")
+      response.writer.write(pages.first(request.requestURI + request.queryString.fold("")("?" + _), request))
+    }
+}
+
+@Singleton class OfficeDeployment(pages: Pages) extends DeploymentCustomizer {
+  def customize(info: DeploymentInfo): Unit = {
+    info.addFilter(Servlets.filter("sign-in", SignIn).setAsyncSupported(true))
+    info.addFilterUrlMapping("sign-in", "/*", DispatcherType.Request)
+    info.addServlet(Servlets.servlet("documents", new Documents(pages)).addMapping("/"))
+    val _ = WebSocketDeploymentInfo().addEndpoint(Reflection.of[UiEndpoint]).install(info)
+  }
+}
+
+/** Where the server listens: at port 8080, or at the one of the system property `office.port`, 0 being a free one. */
+@Singleton class OfficeStart {
+  @Produces @Singleton def startup: ServerStartup = ServerStartup(host = "127.0.0.1", port = sys.props.get("office.port").fold(8080)(_.toInt))
+}
+
+/** The office on a server of its own. */
+final class Server {
+  private val container = SeContainerInitializer().initialize()
+
+  val address: String = {
+    val running = container.beanManager.getExtension[ServletCdiExtension].running.get
+    s"http://127.0.0.1:${running.listeners.head.address.port}"
+  }
+
+  /** The application's bean of this type. */
+  def bean[T: TypeToken]: T = container.select[T].get
+
+  def stop(): Unit = container.close()
+}
+
+object Server {
+
+  /** Runs until the input ends. */
+  def main(args: Array[String]): Unit = {
+    val server = new Server
+    println(s"The office is open: ${server.address}")
+    while (System.in.read() >= 0) ()
+    server.stop()
+  }
+}

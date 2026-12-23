@@ -17,10 +17,12 @@ import scala.util.control.NonFatal
   * @param session
   *   the connection the browser asks over; what its handshake found out about the caller is in its `userProperties`. When
   *   the browser comes back after a loss, the page stays and the connection is another one.
+  * @param caller
+  *   who asks, as the endpoint says: a [[RemoteCaller]] where the handshake is read
   * @param environment
   *   the page's, whose `executionContext` continues its futures
   */
-final class RemoteVisit private[remote] (val url: String, val session: Session, val environment: UiEnvironment)
+final class RemoteVisit private[remote] (val url: String, val session: Session, val caller: Any, val environment: UiEnvironment)
 
 /** Pages that live on this server, each for one browser, which shows it and tells what its user does (docs/ARCHITECTURE.md
   * 16). `page` makes the page's component, the same that the server renders for the first answer:
@@ -50,6 +52,11 @@ final class RemoteUi(page: RemoteVisit => AbstractComponent, val settings: Remot
   /** How many pages live, with and without a browser. */
   def size: Int = pages.size
 
+  /** Ends the pages of these callers, such as of a user who is locked out. Their browsers load the document again and show
+    * what the application answers by then. The pages of a session that ends do so by themselves.
+    */
+  def end(whose: Any => Boolean): Unit = pages.values.asScala.foreach(page => if (whose(page.caller)) page.endSoon())
+
   /** Ends every page; none begins any more. For the stop of the server, before it closes its connections. */
   def close(): Unit = {
     closed = true
@@ -61,10 +68,15 @@ final class RemoteUi(page: RemoteVisit => AbstractComponent, val settings: Remot
   }
 
   private[remote] def open(url: String, cookies: String, session: Session, caller: Any, connection: RemoteConnection): Option[RemotePage] =
-    if (closed || pages.size >= settings.maxPages) None
+    if (closed || pages.size >= settings.maxPages || RemotePage.isGone(caller)) None
     else {
-      val visit = new RemoteVisit(url, session, settings.environment(url))
-      val opened = new RemotePage(this, Tokens.next(), caller, visit, cookies, page)
+      caller match {
+        case now: RemoteCaller => end { case before: RemoteCaller => before.isReplacedBy(now); case _ => false }
+        case _                 => ()
+      }
+      val scope  = settings.scope(url, session)
+      val visit  = new RemoteVisit(url, session, caller, scope.environment(settings.environment(url)))
+      val opened = new RemotePage(this, Tokens.next(), visit, scope, cookies, page)
       pages.put(opened.token, opened)
       sweepLater()
       opened.begin(connection)
@@ -79,7 +91,9 @@ final class RemoteUi(page: RemoteVisit => AbstractComponent, val settings: Remot
 
   private[remote] def ended(page: RemotePage): Unit = { val _ = pages.remove(page.token) }
 
-  /** While pages live, those are ended that nobody came back to, and connections closed that nothing is heard from. */
+  /** While pages live, those are ended that nobody came back to or whose session has ended, and connections closed that
+    * nothing is heard from.
+    */
   private def sweepLater(): Unit = lock.synchronized {
     if (sweeping == null && !closed) sweeping = Engine.after(RemoteUi.SweepEvery) {
       pages.values.asScala.toVector.foreach(_.sweep())

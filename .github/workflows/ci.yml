@@ -78,8 +78,8 @@ jobs:
       - name: sbt's downloads
         uses: ./.github/actions/sbt-downloads
 
-      - name: The pages of the suite
-        run: sbt --server -batch browserTests/fastLinkJS
+      - name: The pages of the suite, and the sample that it starts
+        run: sbt --server -batch "browserTests/fastLinkJS; sample/sampleClasspath"
 
       - name: Playwright with its browsers
         working-directory: npm/browser-tests

@@ -3,7 +3,7 @@ package com.anjunar.scalaee.ui.browsertests
 import com.anjunar.scalaee.ui.component.AbstractComponent
 import com.anjunar.scalaee.ui.remote.client.{Pipe, RemoteClient}
 import com.anjunar.scalaee.ui.remote.{RemoteEndpoint, RemoteUi, RemoteVisit}
-import com.anjunar.scalaee.websocket.{CloseReason, Session}
+import com.anjunar.scalaee.websocket.{CloseCodes, CloseReason, Session}
 import org.scalajs.dom
 
 import scala.collection.mutable
@@ -11,7 +11,7 @@ import scala.concurrent.Future
 import scala.scalajs.js
 
 /** The connection in memory, seen from the page: what it sends arrives `latency` later, if there is a connection then. */
-private final class MemorySession(deliver: String => Unit, ended: () => Unit) extends Session {
+private final class MemorySession(deliver: String => Unit, ended: Int => Unit) extends Session {
   val id                                       = "memory"
   var isOpen: Boolean                          = true
   val requestUri                               = "/ui"
@@ -20,8 +20,8 @@ private final class MemorySession(deliver: String => Unit, ended: () => Unit) ex
   val userProperties: mutable.Map[String, Any] = mutable.Map.empty
 
   def sendText(text: String): Future[Unit] = { deliver(text); Future.unit }
-  def close(): Unit                        = if (isOpen) { isOpen = false; ended() }
-  def close(reason: CloseReason): Unit     = close()
+  def close(): Unit                        = close(CloseReason(CloseCodes.ClosedAbnormally))
+  def close(reason: CloseReason): Unit     = if (isOpen) { isOpen = false; ended(reason.code.code) }
 }
 
 /** One direction of the connection: what is sent first arrives first, as over a WebSocket. Timers alone do not keep the
@@ -63,15 +63,15 @@ final class RemoteBench(make: RemoteVisit => AbstractComponent) {
 
   private def later(body: => Unit): Unit = toBrowser.later(latency)(body)
 
-  private def connect(opened: js.Function0[Unit], received: js.Function1[String, Unit], ended: js.Function0[Unit]): Pipe = {
+  private def connect(opened: js.Function0[Unit], received: js.Function1[String, Unit], ended: js.Function1[Int, Unit]): Pipe = {
     val endpoint = new Endpoint
     var isOver   = false
     val here     = new MemorySession(
       text => { heard.push(text); later(if (!isOver) received(text)) },
-      () => later(if (!isOver) { isOver = true; endpoint.closed(); ended() })
+      code => later(if (!isOver) { isOver = true; endpoint.closed(); ended(code) })
     )
     if (isReachable) { session = Some(here); later(opened()) }
-    else later { isOver = true; ended() }
+    else later { isOver = true; ended(CloseCodes.ClosedAbnormally.code) }
     new Pipe {
       def send(text: String): Unit = { told.push(text); toServer.later(latency)(if (here.isOpen) endpoint.message(text, here)) }
       def close(): Unit            = here.close()

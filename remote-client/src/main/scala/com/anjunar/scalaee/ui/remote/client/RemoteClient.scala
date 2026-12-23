@@ -22,12 +22,13 @@ trait Pipe extends js.Object {
   *
   * @param connect
   *   opens a way to the server. Its first argument is to be called when messages can be sent, the second with each
-  *   message of the server, the third when the way is gone.
+  *   message of the server, the third when the way is gone, with a WebSocket's code of the reason: 1008 says that the
+  *   server has no page for this browser any more, or refuses it.
   */
 final class RemoteClient(
     document: dom.HTMLDocument,
     container: dom.Node,
-    connect: js.Function3[js.Function0[Unit], js.Function1[String, Unit], js.Function0[Unit], Pipe]
+    connect: js.Function3[js.Function0[Unit], js.Function1[String, Unit], js.Function1[Int, Unit], Pipe]
 ) {
   import RemoteClient.*
 
@@ -41,6 +42,16 @@ final class RemoteClient(
   private var token             = ""
   private var losses            = 0
   private var silence           = 0
+
+  // The ways to the server that were opened until now, and the number of the one in use, or 0.
+  private var ways = 0
+  private var way  = 0
+
+  // How often to come over a new way while the user does something, as the server says, since when this one is there, and
+  // whether the user has done something since.
+  private var renewEvery = 0
+  private var reachedAt  = 0.0
+  private var isUsed     = false
 
   // What the server calls each node, in the order in which both sides count them (16.3).
   private var nodes = new Native.Map[Int, dom.Node]
@@ -121,6 +132,8 @@ final class RemoteClient(
     // Back in a page that the browser kept while another one was shown.
     window.addEventListener("pageshow", (event: dom.Event) => if (event.asInstanceOf[js.Dynamic].persisted.asInstanceOf[Boolean]) come())
     window.addEventListener("online", (_: dom.Event) => if (!isUp) come())
+    val used: js.Function1[dom.Event, Unit] = _ => isUsed = true
+    each(js.Array("pointerdown", "keydown", "wheel"))(kind => window.addEventListener(kind, used, true))
     window.setInterval(() => tick(), PingEvery)
     come()
   }
@@ -141,52 +154,78 @@ final class RemoteClient(
 
   private def come(): Unit =
     if (pipe == null) {
-      var isOver = false
       state("connecting")
-      pipe = connect(
-        () => {
-          isUp = true
+      pipe = reach()
+    }
+
+  /** Opens a way to the server. Where there is one already, it goes on until the new one is there and takes its place. */
+  private def reach(): Pipe = {
+    ways += 1
+    val mine       = ways
+    var next: Pipe = null
+    if (pipe == null) way = mine
+    next = connect(
+      () => {
+        way = mine
+        if (pipe != null && (pipe ne next)) pipe.close()
+        pipe = next
+        isUp = true
+        isMet = false
+        silence = 0
+        reachedAt = window.performance.now()
+        isUsed = false
+        // Of the cookies those alone that lists of the page keep for the next visit.
+        val cookies = document.cookie.asInstanceOf[js.Dynamic].`match`(new js.RegExp("ui-crawl-[^;]+", "g"))
+        val message = js.Dynamic.literal(open = here)
+        if (cookies != null) message.cookies = cookies.join("; ")
+        if (token != "") {
+          message.token = token
+          message.last = got
+        }
+        write(message)
+      },
+      text =>
+        if (way == mine) {
+          silence = 0
+          receive(js.JSON.parse(text).asInstanceOf[Message])
+        },
+      code =>
+        if (way == mine) {
+          way = 0
+          isUp = false
           isMet = false
-          silence = 0
-          // Of the cookies those alone that lists of the page keep for the next visit.
-          val cookies = document.cookie.asInstanceOf[js.Dynamic].`match`(new js.RegExp("ui-crawl-[^;]+", "g"))
-          val message = js.Dynamic.literal(open = here)
-          if (cookies != null) message.cookies = cookies.join("; ")
-          if (token != "") {
-            message.token = token
-            message.last = got
-          }
-          write(message)
-        },
-        text => {
-          silence = 0
-          if (!isOver) receive(js.JSON.parse(text).asInstanceOf[Message])
-        },
-        () =>
-          if (!isOver) {
-            isOver = true
-            isUp = false
-            isMet = false
-            pipe = null
-            state("lost")
+          pipe = null
+          state("lost")
+          // The page is this browser's no more, since the user has signed out or another one is there: what is shown now is
+          // the document's to say.
+          if (code == Refused && token != "") window.location.reload()
+          else {
             // Longer each time, and not for everybody at once after a restart of the server.
             val pause = Math.min(250 * Math.pow(2, losses), 15000) * (0.5 + Math.random())
             losses += 1
             window.setTimeout(() => come(), pause)
           }
-      )
-    }
+        }
+    )
+    next
+  }
 
   private def state(name: String): Unit = document.documentElement.setAttribute(StateAttribute, name)
 
   private def write(message: js.Any): Unit = pipe.send(js.JSON.stringify(message))
 
-  /** Every 20 seconds: the server hears that somebody is there, and a dead connection is given up. */
+  /** Every 20 seconds: the server hears that somebody is there, and a dead connection is given up. One that is old is
+    * replaced while the user does something: no message keeps the user's session alive, and the request does that a new
+    * connection begins with.
+    */
   private def tick(): Unit =
     if (isUp) {
       silence += 1
       if (silence > 2) pipe.close()
-      else write(js.Dynamic.literal(ping = 1))
+      else {
+        write(js.Dynamic.literal(ping = 1))
+        if (isUsed && renewEvery > 0 && window.performance.now() - reachedAt >= renewEvery) { val _ = reach() }
+      }
     }
 
   /** A message that this program cannot follow would leave the page wrong for good: it asks for the whole page then. */
@@ -212,6 +251,7 @@ final class RemoteClient(
     } else if (isDefined(message.n)) {
       if (isDefined(message.done)) finish(known(message.done))
       if (isDefined(message.token)) {
+        renewEvery = message.renew.getOrElse(0)
         token = known(message.token)
         begin(known(message.tree))
       }
@@ -1024,6 +1064,7 @@ object RemoteClient {
     val `do`: js.UndefOr[js.Array[js.Array[js.Any]]]
     val resumed: js.UndefOr[Boolean]
     val failed: js.UndefOr[Boolean]
+    val renew: js.UndefOr[Int]
   }
 
   /** What this program keeps at a node. */
@@ -1043,6 +1084,9 @@ object RemoteClient {
   private final val StateAttribute = "data-ui-remote"
   private final val HeadMarker     = "data-ui-head"
   private final val PingEvery      = 20000
+
+  /** A WebSocket's code for one that the server does not want. */
+  final val Refused = 1008
 
   private val Fast = js.Array("scroll", "mousemove", "pointermove", "touchmove", "wheel", "drag", "dragover", "resize", "timeupdate")
 

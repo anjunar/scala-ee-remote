@@ -23,7 +23,11 @@ private[remote] trait RemoteConnection {
 
   /** Sends `text` after everything sent before; never waits. */
   def send(text: String): Unit
-  def close(reason: String): Unit
+
+  /** Closes it, and the browser comes back; or for good, where the page is no longer the browser's: then it loads the
+    * document again.
+    */
+  def close(reason: String, isForGood: Boolean = false): Unit
 }
 
 /** A page that lives here for one browser (16.2 to 16.6): its tree, the messages that the browser has not confirmed, and
@@ -36,12 +40,14 @@ private[remote] trait RemoteConnection {
 private[remote] final class RemotePage(
     ui: RemoteUi,
     val token: String,
-    val caller: Any,
     visit: RemoteVisit,
+    scope: RemoteScope,
     cookies: String,
     make: RemoteVisit => AbstractComponent
 ) {
   import RemotePage.*
+
+  def caller: Any = visit.caller
 
   private val environment = visit.environment
   private val dispatcher  = environment.dispatcher
@@ -77,8 +83,11 @@ private[remote] final class RemotePage(
       connection = first
       val loading = new AsyncRenderContext()
       root.asyncContext = Some(loading)
-      try component = Runtime.mountRoot(make(visit), root, environment)
-      catch {
+      try {
+        val made = make(visit)
+        scope.provide(made)
+        component = Runtime.mountRoot(made, root, environment)
+      } catch {
         case NonFatal(error) =>
           environment.errors.handle(error, s"page ${visit.url}")
           fail()
@@ -104,6 +113,10 @@ private[remote] final class RemotePage(
       val out = new JsonText
       out.raw("{\"n\":").number(sent + 1).raw(",\"token\":").string(token).raw(",\"tree\":")
       tree.writeAll(out)
+      caller match {
+        case known: RemoteCaller if known.renewEvery > 0 => out.raw(",\"renew\":").number(known.renewEvery)
+        case _                                           => ()
+      }
       out.raw(",\"do\":[")
       tree.writeCommands(out, more = false)
       out.raw("]}")
@@ -145,9 +158,10 @@ private[remote] final class RemotePage(
     }
 
   /** Ends the page: its components are disposed, its browser is told by the end of the connection. */
-  def end(): Unit =
-    dispatcher.turn {
-      if (!isEnded) {
+  def end(isForGood: Boolean = false): Unit = {
+    val isMine = dispatcher.turn {
+      val isFirst = !isEnded
+      if (isFirst) {
         isEnded = true
         ui.ended(this)
         val mounted = component
@@ -155,14 +169,24 @@ private[remote] final class RemotePage(
         if (mounted != null) environment.run("end of a page")(mounted.nn.dispose())
         val open = connection
         connection = null
-        if (open != null) open.nn.close("the page has ended")
+        if (open != null) open.nn.close("the page has ended", isForGood)
         unseen.clear()
       }
+      isFirst
     }
+    // A handler that signs its user out has its scope until it is done.
+    if (isMine) if (dispatcher.isUiThread) dispatcher.execute(() => scope.close()) else scope.close()
+  }
 
-  /** Called every two seconds: ends a page that nobody came back to, and lets go of a browser that says nothing. */
+  /** Ends the page for good once it is done with what it does. Whoever calls this waits for nothing. */
+  def endSoon(): Unit = dispatcher.execute(() => end(isForGood = true))
+
+  /** Called every two seconds: ends a page that nobody came back to or that is nobody's any more, and lets go of a browser
+    * that says nothing.
+    */
   def sweep(): Unit = {
     val silence = System.nanoTime() - heard
+    if (isGone(caller)) endSoon()
     if (silence > ui.settings.keepFor.toNanos.min(MostSilence.toNanos)) dispatcher.execute { () =>
       if (connection == null) { if (isShown && silence > ui.settings.keepFor.toNanos) end() }
       else if (silence > MostSilence.toNanos) {
@@ -191,7 +215,8 @@ private[remote] final class RemotePage(
     * last state of each counts.
     */
   private def flush(): Unit =
-    if (isShown && !isEnded && connection != null && unseen.length < MostUnseen) {
+    if (isGone(caller)) end(isForGood = true)
+    else if (isShown && !isEnded && connection != null && unseen.length < MostUnseen) {
       val changes = new JsonText
       tree.writeChanges(changes)
       if (!changes.isEmpty || told != done) {
@@ -273,6 +298,12 @@ private[remote] final class RemotePage(
 }
 
 private object RemotePage {
+
+  /** Whether the session has ended that a page belongs to. */
+  def isGone(caller: Any): Boolean = caller match {
+    case known: RemoteCaller => known.isGone
+    case _                   => false
+  }
 
   /** How many messages may be on their way to a browser. */
   private val MostUnseen = 8

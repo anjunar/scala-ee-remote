@@ -23,9 +23,10 @@ abstract class RemoteEndpoint(ui: RemoteUi) {
   private var leaves                               = false
 
   /** Who is asking, from the connection's handshake. A page is given back only to the caller who opened it: what is `==`
-    * to the first answer. `None`, the default, tells nobody apart, and the page's secret token has to do.
+    * to the first answer. That is what a [[RemoteHandshake]] has read; without one nobody is told apart, and the page's
+    * secret token has to do.
     */
-  protected def caller(session: Session): Any = None
+  protected def caller(session: Session): Any = session.userProperties.getOrElse(RemoteCaller.Key, None)
 
   /** The connection is over, however it ended. Runs once, last. The page may live on, for another connection. */
   protected def left(): Unit = ()
@@ -74,8 +75,10 @@ private object RemoteEndpoint {
   final class Connection(session: Session) extends RemoteConnection {
     def send(text: String): Unit = { val _ = session.sendText(text) }
 
-    // 4000 to 4999 are an application's own; the client takes any of them for a reason to come back.
-    def close(reason: String): Unit = session.close(CloseReason(CloseCode(4000), reason))
+    // 4000 to 4999 are an application's own; the client takes any of them for a reason to come back. With 1008 the
+    // container closes what a signed-in user has open when the session ends, and the client loads the document again.
+    def close(reason: String, isForGood: Boolean): Unit =
+      session.close(CloseReason(if (isForGood) CloseCodes.ViolatedPolicy else CloseCode(4000), reason))
   }
 
   /** A message with its members, whatever they are: a browser can send anything. */

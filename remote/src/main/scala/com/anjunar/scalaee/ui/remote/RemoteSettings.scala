@@ -2,6 +2,7 @@ package com.anjunar.scalaee.ui.remote
 
 import com.anjunar.scalaee.ui.component.UiEnvironment
 import com.anjunar.scalaee.ui.ssr.UiServer
+import com.anjunar.scalaee.websocket.Session
 
 import scala.concurrent.duration.{DurationInt, FiniteDuration}
 
@@ -16,7 +17,9 @@ final class RemoteSettings private (
     /** How long a new page may load before it is shown as it is by then. What comes later is shown when it comes. */
     val loadFor: FiniteDuration,
     /** The environment of a new page at the URL it is asked for: its error handler, its language and catalogues. */
-    val environment: String => UiEnvironment
+    val environment: String => UiEnvironment,
+    /** What surrounds a new page, at the URL it is asked for and from the connection over which. */
+    val scope: (String, Session) => RemoteScope
 ) {
   def withKeepFor(value: FiniteDuration): RemoteSettings = copy(keepFor = value)
   def withMaxPages(value: Int): RemoteSettings           = copy(maxPages = value)
@@ -25,16 +28,20 @@ final class RemoteSettings private (
   /** `make` answers a new environment for each page, as `UiServer.environment` does. */
   def withEnvironment(make: String => UiEnvironment): RemoteSettings = copy(environment = make)
 
+  /** `make` answers what surrounds everything that a new page does, such as the contexts of CDI. */
+  def withScope(make: (String, Session) => RemoteScope): RemoteSettings = copy(scope = make)
+
   private def copy(
       keepFor: FiniteDuration = keepFor,
       maxPages: Int = maxPages,
       loadFor: FiniteDuration = loadFor,
-      environment: String => UiEnvironment = environment
-  ): RemoteSettings = new RemoteSettings(keepFor, maxPages, loadFor, environment)
+      environment: String => UiEnvironment = environment,
+      scope: (String, Session) => RemoteScope = scope
+  ): RemoteSettings = new RemoteSettings(keepFor, maxPages, loadFor, environment, scope)
 }
 
 object RemoteSettings {
 
   /** Kept for 30 seconds, 10,000 pages at once, 5 seconds to load. */
-  val default: RemoteSettings = new RemoteSettings(30.seconds, 10_000, 5.seconds, _ => UiServer.environment())
+  val default: RemoteSettings = new RemoteSettings(30.seconds, 10_000, 5.seconds, _ => UiServer.environment(), (_, _) => RemoteScope.none)
 }

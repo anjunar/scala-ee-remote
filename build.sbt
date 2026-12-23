@@ -5,6 +5,9 @@
 //                  the browser's program as text, so that an application needs no Scala.js. For the JVM; its Scala.js row is
 //                  for the browser tests, which run a page and its browser in one document.
 //   remote-client  the browser's program (16.4), the same for every application. Not published by itself.
+//   remote-cdi     scala-ee-remote-cdi: the contexts of CDI around a page (16.9). For the JVM.
+//   sample         an application with a sign-in, on a server of its own: `sbt sample/run`. Its tests are those of the
+//                  whole way, from the browser's request to the page and back. Not published.
 //   browser-tests  the pages of the Playwright suite in npm/browser-tests. Not published.
 //
 // The code came from Scala EE UI, where it was scala-ee-ui-remote up to 84badb7. It stands on what Scala EE UI will be in
@@ -14,7 +17,7 @@
 //
 // Checks
 //   remote/testFull remoteJS/testFull   the page's end, on the JVM and on Node.js
-//   npm/browser-tests                   Playwright; needs browserTests/fastLinkJS
+//   npm/browser-tests                   Playwright; needs browserTests/fastLinkJS and sample/sampleClasspath
 
 import com.jsuereth.sbtpgp.PgpKeys.gpgCommand
 import org.scalajs.linker.interface.ModuleKind
@@ -48,6 +51,8 @@ ThisBuild / scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked")
 
 lazy val webSocketV      = "1.1.0"
 lazy val reflectionV     = "1.1.0"
+lazy val servletV        = "1.1.1"
+lazy val cdiV            = "1.1.0"
 lazy val scalajsDomV     = "2.8.1"
 lazy val scalajsLibraryV = "1.23.0"
 lazy val scalatestV      = "3.2.19"
@@ -132,6 +137,45 @@ lazy val remoteJS = project
   .enablePlugins(ScalaJSPlugin, ScalaEeReflectionPlugin)
   .settings(remoteRow("scala-js"))
 
+/** CDI in the pages (16.9). */
+lazy val remoteCdi = project
+  .in(file("remote-cdi"))
+  .dependsOn(remote, ui("cdi"))
+  .enablePlugins(ScalaEeCdiPlugin)
+  .settings(
+    name            := "scala-ee-remote-cdi",
+    notPublished,
+    reflectionScope := ReflectionScope.Annotated,
+    libraryDependencies += "com.anjunar" %% "scala-ee-servlet-cdi" % servletV
+  )
+
+/** An application as one is written with Remote. */
+lazy val sample = project
+  .in(file("sample"))
+  .dependsOn(remoteCdi, ui("browser-router"), ui("browser-forms"))
+  .enablePlugins(ScalaEeCdiPlugin)
+  .settings(
+    name            := "scala-ee-remote-sample",
+    notPublished,
+    reflectionScope := ReflectionScope.Annotated,
+    cdiApplication  := true,
+    libraryDependencies ++= Seq(
+      "com.anjunar"   %% "scala-ee-websocket"           % webSocketV,
+      "com.anjunar"   %% "scala-ee-cdi-runtime"         % cdiV,
+      "com.anjunar"   %% "scala-ee-validation-property" % cdiV,
+      "org.scalatest" %% "scalatest"                    % scalatestV % Test
+    ),
+    run / fork         := true,
+    run / connectInput := true,
+    sampleClasspath := Def.uncached {
+      val converter = fileConverter.value
+      val entries   = (Runtime / fullClasspath).value.map(entry => converter.toPath(entry.data).toFile.getAbsolutePath)
+      IO.write((ThisBuild / baseDirectory).value / "target" / "sample.classpath", entries.mkString(java.io.File.pathSeparator))
+    }
+  )
+
+lazy val sampleClasspath = taskKey[Unit]("Writes the class path of the sample's server to target/sample.classpath, for the browser tests.")
+
 /** The pages of the Playwright suite, linked as an ES module into target/browser-tests: a page and its browser in one
   * document, with a connection in memory between them.
   */
@@ -149,5 +193,5 @@ lazy val browserTests = project
 
 lazy val root = project
   .in(file("."))
-  .aggregate(remote, remoteJS, remoteClient, browserTests)
+  .aggregate(remote, remoteJS, remoteClient, remoteCdi, sample, browserTests)
   .settings(name := "scala-ee-remote-root", notPublished)

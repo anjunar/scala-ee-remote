@@ -66,7 +66,7 @@ JSON messages over a WebSocket. Both directions are queues with numbers. The pag
 
 | From the server | |
 |---|---|
-| `{"n", "token", "tree", "do"}` | A whole page. Nodes are counted in the order of the document, on both sides, so none needs its number in the message |
+| `{"n", "token", "tree", "renew"?, "do"}` | A whole page, and after how many milliseconds to come over a new connection (16.9). Nodes are counted in the order of the document, on both sides, so none needs its number in the message |
 | `{"n", "done"?, "do"?}` | Event `done` is finished; operations: insert or move, remove, text, attributes, styles, properties, listeners, address and back, scroll of the page and of an element, bring into sight, focus, cookie, a watch and its end |
 | `{"resumed": true, "done"}`, `{"failed": true}`, `{"pong": true}` | The page is still there; it cannot be made |
 
@@ -107,7 +107,7 @@ The router is the browser's (12.7) and its history that of the browser: a naviga
 
 * **A page lives as long as its connection, and `keepFor` longer** (30 seconds). A browser that comes back in time finds the page as it left it, what happened meanwhile included. Its components are disposed after that, with everything that they own.
 * **After it, or after a restart of the server, the page is made again** at the address the browser shows. What the user typed and had not saved is not lost: the program puts it into the controls of the new page and tells it as if it was typed again, for controls whose `name` is unique. State that is neither in the address, nor saved, nor in a control is gone. A deployment is a restart, so state worth keeping belongs into one of the three.
-* **`caller`** of the endpoint says who is asking. A page is given back only to the caller who opened it, over a token of 192 random bits. Which origins may connect is the WebSocket deployment's to say: by default the server's own, so that no other site's page opens one with the visitor's cookies.
+* **`caller`** of the endpoint says who is asking (16.9). A page is given back only to the caller who opened it, over a token of 192 random bits. Which origins may connect is the WebSocket deployment's to say: by default the server's own, so that no other site's page opens one with the visitor's cookies.
 * **`maxPages`** (10,000) limits the memory. A browser beyond it keeps the page as rendered and tries again.
 * **Several servers** need no shared state. A connection has to come back to its server only for the 30 seconds to be of use; otherwise it finds a new page.
 
@@ -149,7 +149,23 @@ Measured (E-UI23) with the template's application, a list and forms on SQLite: a
 
 **A loader that reads a database** needs a thread pool of its own, like a route's loader (16.6): what a list loads it asks for in a batch, in which the ORM does not read.
 
-### 16.9 Not in it
+### 16.9 The session, signing out, and CDI
+
+A message over a WebSocket is no request: it brings no session, no user and no contexts of a container with it. What a page knows of them it has from the handshake of its connection, which is one.
+
+**Who asks.** With `configurator = classOf[RemoteHandshake]` at the endpoint, a page's `caller` is a `RemoteCaller`: the browser's HTTP session and the user whom the application's security has set for the request. An application that knows its users in another way overrides `user`, or `RemoteEndpoint.caller` altogether.
+
+**A page is over when its session is.** A handler that signs its user out calls `HttpSession.invalidate()`, as everywhere. The page looks after every event whether its session still is, and all pages do every two seconds, so the other windows of the browser follow. No listener has to be installed. It is the same when a session ends by itself, and when another user signs in within the same one: the pages of the one before end as soon as the new user's first page begins. `RemoteUi.end` ends the pages of the callers that the application chooses, such as of a user who is locked out.
+
+**For good.** Such a page closes its connection with 1008 instead of 4000, which is also what the container does with the connections of a user whose session ends. The program then loads the document again, and the user sees what the application answers to somebody who is not signed in. A browser that was away meanwhile, or whose server has started anew, is refused by the application's security before it is connected, and is not told why: the program asks for the page's address, and where the server answers twice while it refuses the connection, it loads the document as well.
+
+**A session does not end under a user who works.** What is said over a connection is no access to the session. So the server says with the page how often to come anew (`renew`, a third of the session's time, five minutes at most), and the program opens a second connection in that time if the user has pressed a key or a button, which takes over from the first without anything being seen. The handshake is an access, and is checked like the first one. Of a user who does nothing the session ends as in any application.
+
+**What surrounds a page** is a `RemoteScope`, one for each, from `RemoteSettings.withScope`: it gives the page the environment whose turns run in it, and the root what components find there, and is closed once when the page has ended and its components are disposed. A handler that ends its own page has the scope until it is done.
+
+**CDI** is the scope that `scala-ee-remote-cdi` brings. A page is one request that lasts: `RemoteCdi` begins a request context for it (Scala EE UI's `RenderScopes`) and attaches the context of the browser's session, whose state the handshake has kept. They are there in every turn of the page, a timer's and a `Future`'s included, and the request's beans end with the page and not with a connection. `HttpServletRequest` is the page's: its address and parameters, and all else of the request that the browser connected with. `RemoteCdi.first` gives the first answer the same surroundings, so a component injects the same way in both.
+
+### 16.10 Not in it
 
 JavaFX, Android and iOS as a remote client. The protocol knows elements and attributes; for a toolkit it would need a vocabulary of its own. Pages that are part local and part remote. A page that moves to another server.
 
@@ -162,6 +178,8 @@ JavaFX, Android and iOS as a remote client. The protocol knows elements and attr
 **ADR-UI21 — In Remote the lists measure through what the browser tells.** Decision: 16.8. A seam under the lists, `HostElement.view`, `onResize` and `onFrame`, which the DOM answers with its own numbers and Remote with the last ones told; sizes and positions go along with the events; the server sends one screen more on either side. Reasons: the lists keep one implementation, with their selection, editing and loading; a browser that knows neither rows nor components stays as small as it is; the round trip is hidden as long as nobody scrolls by more than a screen at a time. Rejected: lists of Remote's own, or a list program in the browser that asks for rows, which would be a second implementation of all that a cell can do; all rows at once with `content-visibility`, which costs the server the memory of each; asking the browser for a measure and waiting for the answer, which a handler in a batch cannot. Cost: rows of unknown height move into place one round trip after they are made; a jump shows the background until the answer; a table's row is some 50 KB on the server while it is shown.
 
 **ADR-RE1 — Remote speaks Scala EE UI's words, and has its own backend.** Decision, 2026-12-23: this backend stands on Scala EE UI 1.3 with its islands, and takes over what that says of events (`EventRule`), of sizes and places (`Watch`) and of the history (`PageHistory`), instead of putting the seam of ADR-UI21 back under the lists. Reasons: the components are written against those words and stay as they are, Ember's editor stands on the same release, and one version of the lists has to be kept right and not two. Rejected: a branch of Scala EE UI with the old seam, which every later change would have to be carried over to. Cost: the program says and hears more and has grown by 1 KB; it replaces ADR-UI21's `view`, `onResize` and `onFrame`. Scala EE UI opens two things for it: the nodes of its string backend, and the cookies of a render's root (its 16.11).
+
+**ADR-RE2 — A page asks whether its session still is.** Decision: 16.9. The page reads the session after every event and with every sweep, and closes its connection for good when that is over; a session that has to live on is asked for by a new handshake. Reasons: whatever ends a session, a handler, a servlet, the time or another library, is seen the same way, and nothing has to be registered with the deployment; the handshake is the one place where the application's own security decides, also of who stays. Rejected: a session listener with a register of pages by session, which every application would have to install and which knows nothing of a user who changes; a request of the program's own to keep the session alive, which needs a servlet beside the endpoint; tickets of the document's that the connection redeems. Cost: another window follows within two seconds instead of at once, unless the container closes its connection, as Scala EE WebSocket does for a signed-in user.
 
 ## Evidence
 
