@@ -29,9 +29,11 @@ const turn = async (page, scroller, by) => {
   await expect.poll(top).not.toBe(before);
   await page.locator(scroller).evaluate(async box => {
     let [at, since, frames] = [box.scrollTop, performance.now(), 0];
+    const [begun, places] = [since, [at]];
     while (frames < 10 || performance.now() - since < 330) {
       await new Promise(requestAnimationFrame);
-      if (box.scrollTop === at) frames++; else [at, since, frames] = [box.scrollTop, performance.now(), 0];
+      if (box.scrollTop === at) frames++; else { [at, since, frames] = [box.scrollTop, performance.now(), 0]; places.push(at); }
+      if (performance.now() - begun > 10000) throw new Error(`The list does not stand still: ${places.length} places, the last ${places.slice(-12)}`);
     }
   });
   await settled(page);
