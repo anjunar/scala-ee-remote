@@ -24,9 +24,12 @@ import scala.concurrent.duration.FiniteDuration
   * them.
   */
 final class RemoteCdi private (container: Instance[Any]) extends RemoteScopes {
+  // One for all pages: it has no state of its own, and the container keeps what it has given out until it ends.
+  private lazy val sessions: SessionContextController = container.select[SessionContextController].get
+
   def arrive(request: HttpServletRequest): PageRequest => RemoteScope = {
     val state = if (request.getSession(false).isEmpty) None else container.select[BrowserSession].get.state
-    page => new PageScope(container, state, page)
+    page => new PageScope(container, state.map(sessions.enter), page)
   }
 }
 
@@ -34,22 +37,21 @@ object RemoteCdi {
   def apply(container: Instance[Any]): RemoteCdi = new RemoteCdi(container)
 }
 
-private final class PageScope(container: Instance[Any], state: Option[SessionState], page: PageRequest) extends RemoteScope {
-  private val session: Option[SessionRequest]      = state.map(container.select[SessionContextController].get.enter)
-  private val controller: RequestContextController = container.select[RequestContextController].get
-  @volatile private var isClosed                   = false
+private final class PageScope(container: Instance[Any], session: Option[SessionRequest], page: PageRequest) extends RemoteScope {
+  private val controller         = container.select[RequestContextController].handle
+  @volatile private var isClosed = false
 
   // The page is opened in a turn of its connection's, whose request, if it has one, is not the page's.
   private val request: Contexts.Snapshot =
     try
       Contexts.unbound {
-        controller.activate()
+        controller.get.activate()
         container.select[CurrentRequest].get.request = page.http
         Contexts.snapshot()
       }
     catch {
       case error: Throwable =>
-        session.foreach(_.leave())
+        forget()
         throw error
     }
 
@@ -64,9 +66,14 @@ private final class PageScope(container: Instance[Any], state: Option[SessionSta
 
   override def close(): Unit = if (!isClosed) {
     isClosed = true
-    try request.run(controller.deactivate())
-    finally session.foreach(_.leave())
+    try request.run(controller.get.deactivate())
+    finally forget()
   }
+
+  // The container holds a controller until it is destroyed.
+  private def forget(): Unit =
+    try session.foreach(_.leave())
+    finally controller.destroy()
 
   private final class Scoped(base: UiDispatcher) extends UiDispatcher {
     def isUiThread: Boolean                                           = base.isUiThread
