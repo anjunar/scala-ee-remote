@@ -27,6 +27,9 @@ class RemoteScanSuite extends FunSuite:
     assertEquals(in(".Cart.Open"), Seq("isOpen"))
     assert(found.exists(_.what == "top"), found)
 
+  test("what an object has from a trait is judged as its own"):
+    assertEquals(in(".Shelf").sorted, Seq("known", "last", "rows", "visits"))
+
   test("what belongs to a page, and what never changes, is right"):
     assertEquals(found.filter(one => one.in.contains(".Fine") || one.in.contains(".Page")), Nil)
 

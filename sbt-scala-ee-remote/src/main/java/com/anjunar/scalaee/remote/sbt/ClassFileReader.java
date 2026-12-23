@@ -45,8 +45,10 @@ final class ClassFileReader {
 
         List<Use> uses = new ArrayList<>();
         Map<String, String> answers = new HashMap<>();
+        List<String> methods = new ArrayList<>();
         for (MethodModel method : model.methods()) {
             String type = method.methodType().stringValue();
+            methods.add(method.methodName().stringValue());
             if (type.startsWith("()")) answers.put(method.methodName().stringValue(), type.substring(2));
             method.code().ifPresent(code -> {
                 int line = 0;
@@ -87,7 +89,13 @@ final class ClassFileReader {
             if (lazy > 0) {
                 String accessor = name.substring(0, lazy);
                 if (answers.containsKey(accessor)) shared.add(new Shared(accessor, answers.get(accessor), true));
-            } else shared.add(new Shared(name, field.fieldType().stringValue(), field.flags().has(AccessFlag.FINAL)));
+            } else {
+                // A val of a trait is written once as well, by the trait: `shop$Prices$_setter_$limit_$eq`, where a var has `limit_$eq`.
+                String setter = "$_setter_$" + name + "_$eq";
+                boolean isFinal = field.flags().has(AccessFlag.FINAL) || methods.stream().anyMatch(method -> method.endsWith(setter));
+                // What is private in a trait has the trait's name before its own.
+                shared.add(new Shared(name.substring(name.lastIndexOf("$$") + 1).replaceFirst("^\\$", ""), field.fieldType().stringValue(), isFinal));
+            }
         }
         return new Result(model.thisClass().asInternalName(), source, uses, shared);
     }

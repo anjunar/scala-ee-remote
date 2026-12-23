@@ -29,6 +29,18 @@ object Cart:
   object Open:
     var isOpen = false
 
+/** What a trait brings into an object is the object's. */
+trait Counted:
+  val names                = Vector("a", "b")
+  private val limit        = names.size
+  protected val rows       = ListProperty[String]()
+  private val known        = mutable.HashMap.empty[String, Int]
+  var visits               = 0
+  private var last         = 0
+  def isFull: Boolean      = { last += 1; known.size + visits > limit }
+
+object Shelf extends Counted
+
 var top = 0
 
 /** Nothing of this is wrong. */
@@ -40,6 +52,13 @@ object Fine:
   def of(key: String)  = shared.getOrDefault(key, Limit)
   enum Colour { case Red, Green }
   final case class Row(name: String)
+
+trait Rules[C]:
+  val everyone: C => Boolean     = _ => true
+  protected val nobody: C => Boolean = _ => false
+  private val few                = Set(1, 2)
+  final def allows(count: Int)   = few(count)
+object FineRules extends Rules[String]
 
 final class Page:
   private var count      = 0
