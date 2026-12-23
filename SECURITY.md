@@ -21,3 +21,4 @@ project has one maintainer, so an answer can take some days.
 | Version | Security fixes |
 |---|---|
 | 0.9.x | yes |
+| `master` (0.10.0-SNAPSHOT) | yes, first of all |
