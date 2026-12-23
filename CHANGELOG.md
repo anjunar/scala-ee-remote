@@ -8,6 +8,7 @@ The first version, a preview.
   library's own JAR (33 KiB with gzip), and a WebSocket. The application needs no Scala.js.
 * A page goes on after an interruption, with what the user has typed meanwhile, the focus and the cursor. It waits a minute for its
   browser, and ends with the window, with the login and with the deployment.
+* `Remote.later` runs what asks a database or another service right after a handler, outside of its batch of changes.
 * Tables scroll and load as in a browser. Columns and windows are dragged in the browser itself, without waiting for the
   server; a table over a database takes 100,000 rows and more; the keyboard, the editors in a table's cells and the lists of combo boxes work. A table without a height of its own, as on a phone, has the
   rows that the window shows.

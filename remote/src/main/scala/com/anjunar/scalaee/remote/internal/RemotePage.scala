@@ -214,8 +214,10 @@ private[remote] final class RemotePage(
     }
   }
 
-  /** Waits for the end of everything that waits for the page's turn now: the test kit's. */
-  def settled(): Unit = {
+  /** Waits for the end of everything that waits for the page's turn now, and of what that has left for later
+    * (`Remote.later`): the test kit's.
+    */
+  def settled(): Unit = for (_ <- 1 to 2) {
     val done = new CountDownLatch(1)
     live.environment.dispatcher.execute(() => done.countDown())
     val _ = done.await(10, TimeUnit.SECONDS)

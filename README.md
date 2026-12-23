@@ -55,6 +55,8 @@ HttpServer.builder.addHttpListener(8080, "127.0.0.1").setHandler(container.start
   up no other page.
 - **An interruption loses nothing.** The browser connects again by itself. What the user typed meanwhile is there, on both
   ends, and the cursor is where it was. An order goes out once.
+- **It may ask the database.** What waits or loads goes into `Remote.later { … }`, which runs right after the handler: a handler
+  is a batch of changes, and the browser shows them before the work begins.
 - **It ends.** With the window, with the login, when its browser does not come back within a minute, and when nobody uses it for
   long. Then it is [built again](#a-page-that-comes-back) as soon as the user is back.
 - **It belongs to one browser.** Nobody else reaches it. By default it opens only for somebody who is signed in, with what
@@ -81,7 +83,7 @@ libraryDependencies += "com.anjunar" %% "scala-ee-remote-cdi" % "0.9.0-SNAPSHOT"
 
 Remote.install(info, RemoteSettings().setScopes(RemoteCdi(container)))(page => new Customers)
 
-inject[CustomerService].save(customer)
+on("submit", EventRule.prevent) { _ => Remote.later { inject[CustomerService].save(customer) } }
 ```
 
 Request-scoped beans live as long as the page, which can be hours. A service begins its transaction in the call.
@@ -130,7 +132,7 @@ it was. A form over a model does that by itself:
 form(customer) {
   input(_.name) {}
   arrayForm(_.contacts) { input(_.phone) {} }
-  on("submit", EventRule.prevent) { _ => service.save(customer); Form.saved() }   // for a form that stays open
+  on("submit", EventRule.prevent) { _ => Remote.later { service.save(customer); Form.saved() } }   // for a form that stays open
 }
 ```
 

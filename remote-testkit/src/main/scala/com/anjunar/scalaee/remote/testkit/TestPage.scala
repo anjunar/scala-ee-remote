@@ -22,8 +22,8 @@ import scala.concurrent.duration.*
   * page.await(page.text.contains("Saved"))
   * }}}
   *
-  * What the user does has been heard and answered by the page when the call returns. What comes later, the answer of a
-  * service for one, is what [[await]] is for. If something fails in the page meanwhile, the call throws it, unless it is in
+  * What the user does has been heard and answered by the page when the call returns, with what a handler has left for
+  * `Remote.later`. What comes after that, the answer of a service for one, is what [[await]] is for. If something fails in the page meanwhile, the call throws it, unless it is in
   * [[failing]].
   *
   * One thread uses a page.
@@ -239,6 +239,7 @@ final class TestPage private[testkit] (browser: TestBrowser, application: String
   private def answered(): Unit = {
     if (over.nonEmpty) throw new ScreenException(s"The page has ended: ${over.get}")
     if (line != null) waitFor(shown.isAnswered || over.nonEmpty)
+    if (line != null) settle()
     check()
     follow()
   }

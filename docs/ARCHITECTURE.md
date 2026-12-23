@@ -216,8 +216,13 @@ share, without a JSON library on the server. **ADR-R1.**
 
 Everything that happens to a page is a task of its UI thread, one turn after the other: the application's handlers, the
 browser's messages, a connection that comes or goes. So a component is written as if it were alone, as in a browser. The
-thread is a virtual one, and a handler may wait, for a database for one. Meanwhile this page answers nothing, and no other
+thread is a virtual one, and what runs on it may wait, for a database for one. Meanwhile this page answers nothing, and no other
 is affected. After `busyWarning` the log says so once, with the handler's stack.
+
+**A handler is a batch of changes** (Scala EE UI, 9.4): who listens to a value hears of it when the handler is done. Nothing should wait in it, and
+Scala EE ORM refuses to load there. `Remote.later { … }` is for that: the next turn of the page, outside of a batch, with the page's scope around it and its error
+handler behind it. The browser shows before what the handler itself has changed, a button that is disabled for one. The same call brings news from
+another thread into a page.
 
 **It opens** for a valid ticket. The first batch is the whole page.
 
@@ -712,4 +717,4 @@ The difference at the end is the garbage collector: a native image on Windows ha
 | 0.4 | 2026-12-22 | Package R6: 6.8 new, what follows the pointer; 1, what it is not for; 3, the player's size; ADR-R14 |
 | 0.5 | 2026-12-23 | Package R7: 7.6 new, islands; 7.7 new, the editor Ember; 5.2, long messages in parts, `large`, what `lost` says; 5.4, a state that is not all; 4.1, `islands`, `maxMessageSize`; ADR-R15 to ADR-R17 |
 | 0.6 | 2026-12-23 | Package R8: 8 anew, tests without a browser, `remoteCheck`, `sbt dev`, load, native image; 4.3, the document's policy; 7.2 and 7.3, what the security review changed; 5.4, several servers; ADR-R18 to ADR-R20 |
-| 0.7 | 2026-12-23 | 8.4, a table over a database of 100,000 rows and of a million; the released versions of the other members |
+| 0.7 | 2026-12-23 | 5.3, `Remote.later`; 8.4, a table over a database of 100,000 rows and of a million; the released versions of the other members |

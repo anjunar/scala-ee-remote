@@ -254,8 +254,10 @@ lazy val remoteTests = project
       "com.anjunar"   %% "scala-ee-ui-ember-document-formats" % emberV,
       // The table with 100,000 rows of a database.
       "org.xerial"     % "sqlite-jdbc"                    % "3.54.1.0",
-      // Forms over its entities (5.4), without a database.
+      // Forms over its entities (5.4), and pages that ask a database themselves (5.3).
       "com.anjunar"   %% "scala-ee-orm-json-mapper"     % ormV   % Test,
+      "com.anjunar"   %% "scala-ee-orm-sqlite-jdbc"     % ormV   % Test,
+      "com.anjunar"   %% "scala-ee-orm-ddl"             % ormV   % Test,
       "org.scalameta" %% "munit"                        % munitV % Test
     ),
     testServerClasspath := Def.uncached {

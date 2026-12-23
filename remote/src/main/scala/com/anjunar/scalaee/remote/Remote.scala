@@ -5,6 +5,8 @@ import com.anjunar.scalaee.servlet.container.{DeploymentInfo, Servlets}
 import com.anjunar.scalaee.ui.component.AbstractComponent
 import com.anjunar.scalaee.ui.context.Context
 
+import scala.util.control.NonFatal
+
 /** Pages that run on the server (docs/ARCHITECTURE.md): components of Scala EE UI whose handlers run where the data is, for
   * a browser that shows them over a WebSocket. The application needs no Scala.js.
   *
@@ -24,6 +26,32 @@ object Remote {
     */
   def keepOpen()(using component: AbstractComponent): Unit =
     PageContext.inject.foreach(page => component.own(page.keepOpen()))
+
+  /** Runs `work` in this component's page as soon as the current handler is done, unless the component is gone by then. What
+    * asks a database or another service belongs here: a handler is a batch of changes, in which Scala EE ORM refuses to
+    * load, and `work` is not.
+    *
+    * {{{
+    * on("click") { _ =>
+    *   isSaving.set(true)                 // the browser shows that at once
+    *   Remote.later {
+    *     customers.save(customer)
+    *     isSaving.set(false)
+    *   }
+    * }
+    * }}}
+    *
+    * It may wait. The page hears nothing of its user meanwhile, and no other page waits for it. What goes wrong goes the way
+    * of a handler's failure. It may be called from any thread, by whoever has news for a page.
+    */
+  def later(work: => Unit)(using component: AbstractComponent): Unit = {
+    val environment = component.environment
+    environment.dispatcher.execute { () =>
+      if (!component.isDisposed)
+        try work
+        catch { case NonFatal(error) => environment.errors.handle(error, "Remote.later") }
+    }
+  }
 
   /** Adds an application's pages to a servlet deployment: the document, the player, and the WebSocket. What signs users in
     * is added to the deployment before, so that it is asked before.
