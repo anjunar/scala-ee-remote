@@ -19,7 +19,7 @@ Scala 3. The family's entry on GitHub, with a link to every library: [anjunar/sc
 libraryDependencies += "com.anjunar" %% "scala-ee-remote" % "0.9.0-SNAPSHOT"
 ```
 
-It brings Scala EE UI, Scala EE Servlet and Scala EE WebSocket. The browser's part is in its JAR, 32 KiB with gzip. It needs
+It brings Scala EE UI, Scala EE Servlet and Scala EE WebSocket. The browser's part is in its JAR, 33 KiB with gzip. It needs
 sbt 2.1 and Scala 3.9.0 or later; the family is built and checked on JDK 25.
 
 ## A first example

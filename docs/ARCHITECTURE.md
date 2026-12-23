@@ -66,7 +66,7 @@ had entered, and the next page begins with it (5.4, 6.7).
 `shared` holds what both ends say about the connection (5.2) and is a source directory of both. `template` is an
 application of its own.
 
-The player is linked when `remote`'s resources are made, as a classic script. The Closure compiler makes it 32 KiB with gzip;
+The player is linked when `remote`'s resources are made, as a classic script. The Closure compiler makes it 33 KiB with gzip;
 Scala.js has deprecated that compiler, and without it the player had 36 KiB when it had 19 with it. Both are within B-R1, 60 KiB (`playerCheck`).
 A few things keep it small, and undoing one of them is easy to overlook: no `Map` and no `Vector` in what the player
 reaches, no interpolated number that brings the formatter, no `split`, which brings a regular expression's whole engine

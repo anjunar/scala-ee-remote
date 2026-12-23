@@ -20,7 +20,8 @@ import scala.concurrent.duration.*
 import scala.concurrent.{ExecutionContext, Promise}
 
 /** Tables, lists and windows, whose rows are on the server and whose gestures are in the browser: `/tables`, `/rows` for
-  * rows of their own heights, `/list`, `/windows` and `/editors`.
+  * rows of their own heights, `/grown` and `/boxed` for a table as high as its rows, which the window scrolls or a box
+  * below a header, `/list`, `/windows` and `/editors`.
   */
 object TestTables {
 
@@ -29,6 +30,8 @@ object TestTables {
     """body { margin: 8px; font: 14px/20px sans-serif }
       |.ui-table-view { display: flex; flex-direction: column; box-sizing: border-box; height: 400px; width: 640px; max-width: 100% }
       |#box { height: 400px }
+      |.grown :is(.ui-table-view, .ui-table-body-wrapper, .ui-table-viewport) { height: auto; overflow: visible }
+      |#boxed { height: calc(100vh - 100px); margin-top: 60px; overflow: auto }
       |.ui-table-body-wrapper { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden }
       |.ui-table-viewport { width: 100%; height: 100%; overflow: auto }
       |.ui-table-header-cell { display: flex; align-items: center; box-sizing: border-box; position: relative; padding: 0 8px; overflow: hidden; white-space: nowrap }
@@ -52,6 +55,8 @@ object TestTables {
   def of(kind: String): AbstractComponent = kind match {
     case "tables"  => page(people(rowsOfOneHeight = true))
     case "rows"    => page(people(rowsOfOneHeight = false))
+    case "grown"   => page(tag("section", attributes = "class" -> "grown") { people(rowsOfOneHeight = false) })
+    case "boxed"   => page(tag("section", "boxed", "class" -> "grown") { people(rowsOfOneHeight = false) })
     case "list"    => page(list())
     case "windows" => page(windows())
     case _         => page(editors())

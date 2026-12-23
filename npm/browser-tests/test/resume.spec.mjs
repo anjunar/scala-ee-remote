@@ -326,20 +326,21 @@ test('a server without a secret has nothing of it, and says so', async ({ page, 
   } finally { java.kill(); }
 });
 
-test('a table that the user has scrolled shows the same rows after a restart', async ({ page, net }, info) => {
+for (const [kind, what] of [['rows', 'that the user has scrolled'], ['grown', 'as high as its rows, in a window that the user has scrolled,']])
+test(`a table ${what} shows the same rows after a restart`, async ({ page, net }, info) => {
   test.slow();
   const port = 4500 + info.workerIndex % 100;
   net.port = port;
   let java = await startServer(port);
   try {
-    await page.goto(`${net.address}/open/rows`);
+    await page.goto(`${net.address}/open/${kind}`);
     await isState(page, 'connected');
     const row = number => page.locator('[role=row]').filter({ has: page.getByText(`Person ${number}`, { exact: true }) });
     await expect(row(0)).toBeVisible();
-    await page.locator('#go').click();
+    await page.locator('#go').evaluate(button => button.click());
     await expect(row(3000)).toBeInViewport();
     await page.waitForTimeout(600);
-    const viewport = page.locator('.ui-table-viewport');
+    const viewport = page.locator(kind === 'rows' ? '.ui-table-viewport' : 'html');
     const top = await viewport.evaluate(it => it.scrollTop);
     await page.evaluate(() => { window.isTheSame = true; });
     await java.stop();
@@ -350,7 +351,7 @@ test('a table that the user has scrolled shows the same rows after a restart', a
     // The heights of the rows before are what they are thought to be again: it is the place that is kept.
     await expect.poll(async () => Math.abs(await viewport.evaluate(it => it.scrollTop) - top)).toBeLessThan(1500);
     await expect.poll(() => viewport.evaluate(it => {
-      const area = it.getBoundingClientRect();
+      const area = it === document.documentElement ? { top: 0 } : it.getBoundingClientRect();
       return [...it.querySelectorAll('.ui-table-row')].some(row => { const at = row.getBoundingClientRect(); return at.bottom > area.top + 10 && at.top < area.top + 10 && /Person \d+/.test(row.textContent); });
     })).toBe(true);
   } finally { java.kill(); }

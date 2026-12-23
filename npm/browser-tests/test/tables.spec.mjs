@@ -82,6 +82,54 @@ test('rows of their own heights stay where they are while others come', async ({
   await isSettled(page);
 });
 
+for (const [kind, what] of [['grown', 'the window'], ['boxed', 'a box around it']]) {
+  test(`a table without a height is scrolled by ${what}`, async ({ page, net }) => {
+    test.slow();
+    await open(page, net, kind);
+    // What shows the rows, and which of them it shows.
+    const by = distance => page.evaluate(distance => {
+      const box = document.querySelector('#boxed') ?? document.documentElement;
+      const from = box.scrollTop;
+      box.scrollTop += distance;
+      return box.scrollTop - from;
+    }, distance);
+    const shown = () => page.evaluate(() => {
+      const box = document.querySelector('#boxed')?.getBoundingClientRect() ?? { top: 0, bottom: innerHeight };
+      const table = document.querySelector('.ui-table-viewport').getBoundingClientRect();
+      const [top, bottom] = [Math.max(box.top, table.top), Math.min(box.bottom, table.bottom)];
+      const rows = [...document.querySelectorAll('.ui-table-row-slot')].map(row => ({ rect: row.getBoundingClientRect(), text: row.textContent }))
+        .filter(({ rect }) => rect.bottom > top + 1 && rect.top < bottom - 1).sort((a, b) => a.rect.top - b.rect.top);
+      let to = top + 1;
+      for (const { rect } of rows) if (rect.top <= to + 1) to = Math.max(to, rect.bottom);
+      return { isFull: to >= bottom - 1, numbers: rows.map(({ text }) => +(/Person (\d+)/.exec(text)?.[1] ?? -1)) };
+    });
+    const settled = async () => {
+      await expect.poll(async () => { const { isFull, numbers } = await shown(); return isFull && !numbers.includes(-1); }).toBe(true);
+      return (await shown()).numbers;
+    };
+    expect((await settled())[0]).toBe(0);
+    await by(60000);
+    expect((await settled())[0]).toBeGreaterThan(1000);
+    expect(await page.locator('.ui-table-row-slot').count()).toBeLessThan(80);
+    // Rows that nobody has seen come in above, and are higher than thought.
+    const place = number => row(page, number).evaluate(row => row.getBoundingClientRect().top);
+    for (let step = 0; step < 8; step++) {
+      const kept = (await settled())[1];
+      const before = await place(kept);
+      const distance = await by(-180);
+      await page.waitForTimeout(300);
+      expect(Math.abs(await place(kept) - (before - distance)), `row ${kept} in step ${step}`).toBeLessThan(2);
+    }
+    await by(1e9);
+    await expect.poll(async () => { await by(1e9); return (await settled()).at(-1); }).toBe(4999);
+    await page.locator('#go').evaluate(button => button.click());
+    await expect(row(page, 3000)).toBeInViewport();
+    expect(await settled()).toContain(3000);
+    await by(-1e9);
+    await expect.poll(async () => (await settled())[0]).toBe(0);
+  });
+}
+
 test('a column is dragged without a jerk, and the server knows its width then', async ({ page, net }) => {
   await open(page, net, 'tables');
   const handle = page.locator('[role=separator]').nth(1);

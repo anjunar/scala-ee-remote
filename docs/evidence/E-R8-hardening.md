@@ -110,7 +110,20 @@ its header and handles now. How wide a window may be on a phone is the style she
 | the same against the native image | 76 of 76 in Chromium; the 77th, on a viewport without a position, came after it |
 | `template.mjs`, `dev.mjs` | passed |
 
-## 8. Not covered
+## 8. After the first use
+
+The first application took R8 the same night, and two things came back:
+
+- **`remoteCheck` took a `val` for a variable** when an object has it from a trait (`object Access extends PolicyDsl[…]`). Scala writes it into a field that
+  is not final, through a setter of the trait's, `…$_setter_$everyone_$eq`, where a `var` has `everyone_$eq`. The check tells the two apart now, and a
+  reactive value or a collection from a trait is still found (`RemoteScanSuite`).
+- **A table as high as its rows was empty after 8192 pixels.** It has the rows that the window shows now (E-UI30, 5, in Scala EE UI), and is where it was
+  after a restart. The player has 33.2 KiB for it, and the page's protocol is 5.
+
+After that: 234 browser tests passed, Chromium 80, WebKit 78 and Firefox 76 of 80 each and the others not for them, with the tests of the server and of the plug-in. Not again: the
+load run and the native image.
+
+## 9. Not covered
 
 - A phone in somebody's hand, and Safari itself.
 - A finger in WebKit: Playwright cannot move one there.

@@ -5,11 +5,12 @@
 The first version, a preview.
 
 * `Remote.install` adds pages that run on the server to a servlet deployment: the document, the browser's part from this
-  library's own JAR (32 KiB with gzip), and a WebSocket. The application needs no Scala.js.
+  library's own JAR (33 KiB with gzip), and a WebSocket. The application needs no Scala.js.
 * A page goes on after an interruption, with what the user has typed meanwhile, the focus and the cursor. It waits a minute for its
   browser, and ends with the window, with the login and with the deployment.
 * Tables scroll and load as in a browser. Columns and windows are dragged in the browser itself, without waiting for the
-  server; the keyboard, the editors in a table's cells and the lists of combo boxes work.
+  server; the keyboard, the editors in a table's cells and the lists of combo boxes work. A table without a height of its own, as on a phone, has the
+  rows that the window shows.
 * A page is built again after a restart, a new release, a reload or a longer absence, with what the user had entered in forms over
   models and in `remembered` values, the cursor and the scroll positions. The browser keeps that, encrypted with the application's secret
   (`setSecretFile`), without passwords. A record that somebody else has saved meanwhile is shown as it is, and the user decides.
