@@ -21,15 +21,15 @@ it: an application of theirs does not run with this one unchanged, and what this
 
 ```scala
 libraryDependencies ++= Seq(
-  "com.anjunar" %% "scala-ee-remote"         % "0.10.0",
-  "com.anjunar" %% "scala-ee-remote-cdi"     % "0.10.0",        // the contexts of CDI in a page
-  "com.anjunar" %% "scala-ee-remote-forms"   % "0.10.0",        // forms over models outlive a restart
-  "com.anjunar" %% "scala-ee-remote-testkit" % "0.10.0" % Test, // a page in a test
+  "com.anjunar" %% "scala-ee-remote"         % "0.10.1",
+  "com.anjunar" %% "scala-ee-remote-cdi"     % "0.10.1",        // the contexts of CDI in a page
+  "com.anjunar" %% "scala-ee-remote-forms"   % "0.10.1",        // forms over models outlive a restart
+  "com.anjunar" %% "scala-ee-remote-testkit" % "0.10.1" % Test, // a page in a test
   "com.anjunar" %% "scala-ee-websocket"      % "1.1.0"          // the server
 )
 ```
 
-The first is enough for pages; it brings Scala EE UI 1.3. Scala EE Reflection's plug-in for sbt describes the endpoint, and Scala EE CDI's
+The first is enough for pages; it brings Scala EE UI 1.4. Scala EE Reflection's plug-in for sbt describes the endpoint, and Scala EE CDI's
 includes it. It needs sbt 2.1 and Scala 3.9.0 or later; the family is built and checked on JDK 25. An application must not have
 `scala-ee-ui-remote` beside it: both have the same package and the same names of classes.
 

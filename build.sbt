@@ -65,7 +65,7 @@ lazy val mapperV         = "1.1.0"
 lazy val scalatestV      = "3.2.19"
 
 /** Scala EE UI with its islands and with the two openings. */
-lazy val uiV = "1.3.0"
+lazy val uiV = "1.4.0"
 def ui(modules: String*): Seq[ModuleID] = modules.map(module => "com.anjunar" %% s"scala-ee-ui-$module" % uiV)
 
 // Reflection's api and runtime have to be of one release on every class path (its check F1).
@@ -167,7 +167,7 @@ lazy val remoteTestkit = project
   .dependsOn(remote)
   .settings(
     name := "scala-ee-remote-testkit",
-    libraryDependencies += "org.scalatest" %% "scalatest" % scalatestV % Test
+    libraryDependencies ++= ui("browser-router").map(_ % Test) :+ "org.scalatest" %% "scalatest" % scalatestV % Test
   )
 
 /** An application as one is written with Remote. */
