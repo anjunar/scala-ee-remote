@@ -1,6 +1,9 @@
 # Changelog
 
-## 0.11.0 (not released)
+## 0.10.1 (2026-12-24)
+
+* **It is built with Scala EE UI 1.4.0**, whose router can leave the language out of the addresses, `RouterConfig(localeInPath = false)`. Nothing of
+  Remote itself has changed: a new test follows such an address through clicks, Back and Forward, and through a page that is parked, made again or loaded anew.
 
 ## 0.10.0 (2026-12-23)
 
