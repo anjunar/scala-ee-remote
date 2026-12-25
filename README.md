@@ -11,7 +11,7 @@ Scala 3. The family's entry on GitHub, with a link to every library: [anjunar/sc
 
 **0.10 is a preview**: a later version may still change what an application calls.
 
-[The guide](https://github.com/anjunar/scala-ee-docs/blob/master/content/en/guides/ui/remote.md) builds an application step by step, a list of tasks over a database. Its
+[The guide](https://docs.anjunar.com/en/guides/ui/remote) builds an application step by step, a list of tasks over a database. Its
 [code](https://github.com/anjunar/scala-ee-docs/tree/master/examples/ui-remote) runs with `sbt dev`.
 
 **It is another design than 0.9.** Its code is the earlier `scala-ee-ui-remote` of Scala EE UI at the commit
