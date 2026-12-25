@@ -11,6 +11,9 @@ Scala 3. The family's entry on GitHub, with a link to every library: [anjunar/sc
 
 **0.10 is a preview**: a later version may still change what an application calls.
 
+[The guide](https://github.com/anjunar/scala-ee-docs/blob/master/content/en/guides/ui/remote.md) builds an application step by step, a list of tasks over a database. Its
+[code](https://github.com/anjunar/scala-ee-docs/tree/master/examples/ui-remote) runs with `sbt dev`.
+
 **It is another design than 0.9.** Its code is the earlier `scala-ee-ui-remote` of Scala EE UI at the commit
 [`84badb7`](https://github.com/anjunar/scala-ee-ui/tree/84badb779de367e9b5b4308d99ec068d2c26de33), and has learned what Scala EE UI
 says of events, sizes and history since. `scala-ee-remote` 0.9.0 and `scala-ee-ui-remote` 1.2.0 on Maven Central are the design before
@@ -230,14 +233,15 @@ The design, with the reasons for it and what it costs, is in [docs/ARCHITECTURE.
 
 0.9.0 has these, and this one does not:
 
-* `scala-ee-remote-ember`, a document editor as a field of a form. Scala EE UI Ember will have its editor for web pages as an island in 3.8,
-  and that one runs in a page of this Remote.
+* `scala-ee-remote-ember`, a document editor as a field of a form. Scala EE UI Ember has its editors as islands from 3.8 on, and those run in a
+  page of this Remote: [the one for web pages](https://github.com/anjunar/scala-ee-ui-ember/blob/v3.8.0/docs/ISLAND.md) and
+  [the small one for Markdown](https://github.com/anjunar/scala-ee-ui-ember/blob/v3.8.0/docs/MARKDOWN-ISLAND.md).
 * `remoteView`, a page on the server within a page of the browser's own.
 * The plug-in for sbt with `remoteCheck`, which finds calls into the browser in the code of a page.
 * A limit for the nodes of one page, for the messages of a browser in a second and for the pages of one session, and the warning when
   a handler takes long.
 * `template/`, an application to begin with. [`sample`](sample) is one with a sign-in, but part of this build.
-* What a GraalVM native image needs to know. Nobody has tried one, nor `sbt dev`, nor a phone.
+* What a GraalVM native image needs to know. Nobody has tried one, nor a real phone.
 
 ## Building from source
 
