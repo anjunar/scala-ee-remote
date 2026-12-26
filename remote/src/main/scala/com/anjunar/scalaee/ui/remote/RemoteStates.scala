@@ -50,17 +50,20 @@ private[remote] final class PageStates(states: RemoteStates, user: Option[String
   /** What the browser is to keep from now on, if that is something else than it has. */
   def next(): Option[String] = {
     val begun = System.nanoTime()
-    val now   = PageStates.pathOf(address())
-    // The user has gone on, and what was entered there is over.
-    if (now != path) memory.forget()
-    path = now
-    val state = PageStates.write(path, memory.state)
-    // It takes a twentieth of the page's time at the most, however large its forms are.
-    due = System.nanoTime() + math.max(PageStates.Pause, 20 * (System.nanoTime() - begun))
-    Option.when(state != kept) {
-      kept = state
-      if (state.isEmpty) "" else states.close(state, user)
-    }
+    try {
+      val now = PageStates.pathOf(address())
+      // The user has gone on, and what was entered there is over.
+      if (now != path) memory.forget()
+      path = now
+      val state = PageStates.write(path, memory.state)
+      Option.when(state != kept) {
+        val closed = if (state.isEmpty) "" else states.close(state, user)
+        kept = state
+        closed
+      }
+      // It takes a twentieth of the page's time at the most, however large its forms are, and also where it fails: who hears of the
+      // failure may change the page by that, which is a reason to look again.
+    } finally due = System.nanoTime() + math.max(PageStates.Pause, 20 * (System.nanoTime() - begun))
   }
 }
 
