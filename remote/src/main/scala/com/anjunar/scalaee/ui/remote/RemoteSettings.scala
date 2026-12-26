@@ -33,10 +33,27 @@ final class RemoteSettings private (
       */
     val mostText: Long,
     /** How long a page goes on that nobody uses, by its caller. */
-    val parking: Any => RemoteParking
+    val parking: Any => RemoteParking,
+    /** How many pages may live at once of those that count for the same one, by [[countedFor]]. */
+    val maxPagesEach: Int,
+    /** For whom a page counts, by its caller and the address that its browser has come from, if that is known; `None` for nobody. */
+    val countedFor: (Any, Option[String]) => Option[Any]
 ) {
   def withKeepFor(value: FiniteDuration): RemoteSettings = copy(keepFor = value)
   def withMaxPages(value: Int): RemoteSettings           = copy(maxPages = value)
+
+  /** No more than `value` pages live at once for the same one, with and without a browser, so that nobody takes the room of all others. A
+    * browser beyond that keeps the page as the server rendered it, as one beyond [[maxPages]] does.
+    *
+    * `whose` says who that is. Without it a page counts for the user who is signed in, and else for the address that the browser has come
+    * from, whatever sessions it has: [[RemoteSettings.byUserOrAddress]]. That address is what the endpoint's [[RemoteHandshake]] says. '''Behind
+    * a proxy it must not be the proxy's''', or all visitors together have as many pages as one is to have.
+    */
+  def withMaxPagesEach(value: Int, whose: (Any, Option[String]) => Option[Any] = RemoteSettings.byUserOrAddress): RemoteSettings = {
+    require(value > 0, "Nobody would have a page.")
+    copy(maxPagesEach = value, countedFor = whose)
+  }
+
   def withLoadFor(value: FiniteDuration): RemoteSettings = copy(loadFor = value)
   def withLongestText(characters: Int): RemoteSettings   = copy(longestText = characters)
   def withMostText(characters: Long): RemoteSettings     = copy(mostText = characters)
@@ -66,15 +83,48 @@ final class RemoteSettings private (
       states: Option[RemoteStates] = states,
       longestText: Int = longestText,
       mostText: Long = mostText,
-      parking: Any => RemoteParking = parking
-  ): RemoteSettings = new RemoteSettings(keepFor, maxPages, loadFor, environment, scope, files, states, longestText, mostText, parking)
+      parking: Any => RemoteParking = parking,
+      maxPagesEach: Int = maxPagesEach,
+      countedFor: (Any, Option[String]) => Option[Any] = countedFor
+  ): RemoteSettings =
+    new RemoteSettings(keepFor, maxPages, loadFor, environment, scope, files, states, longestText, mostText, parking, maxPagesEach, countedFor)
 }
 
 object RemoteSettings {
 
-  /** Kept for 30 seconds, 10,000 pages at once, 5 seconds to load, 4 million characters for a page and 64 million for all, parked by its
-    * caller.
+  /** Kept for 30 seconds, 10,000 pages at once and as many of them for anybody, 5 seconds to load, 4 million characters for a page and 64
+    * million for all, parked by its caller.
     */
   val default: RemoteSettings =
-    new RemoteSettings(30.seconds, 10_000, 5.seconds, _ => UiServer.environment(), (_, _) => RemoteScope.none, "", None, 4 * 1024 * 1024, 64L * 1024 * 1024, RemoteParking.byCaller)
+    new RemoteSettings(
+      30.seconds, 10_000, 5.seconds, _ => UiServer.environment(), (_, _) => RemoteScope.none, "", None, 4 * 1024 * 1024, 64L * 1024 * 1024, RemoteParking.byCaller,
+      Int.MaxValue, (_, _) => None
+    )
+
+  /** A page counts for the user who is signed in, and else for the address that it is asked from. Of one of IPv6 that is the network, its
+    * first 64 bits: whoever has one address of it has all of them.
+    */
+  val byUserOrAddress: (Any, Option[String]) => Option[Any] = {
+    case (RemoteCaller(_, Some(user)), _) => Some("user" -> user)
+    case (_, address)                     => address.map("address" -> networkOf(_))
+  }
+
+  private[remote] def networkOf(address: String): String = {
+    // The zone of a link and the brackets of a URL say nothing of whose it is.
+    val plain = address.stripPrefix("[").takeWhile(char => char != '%' && char != ']').toLowerCase
+    val (colon, dot) = (plain.indexOf(':'), plain.indexOf('.'))
+    if (colon < 0) plain
+    // One of IPv4, with a port behind it as some proxies say it, or as it is written among those of IPv6.
+    else if (dot >= 0) if (dot < colon) plain.take(colon) else plain.substring(plain.lastIndexOf(':') + 1)
+    else {
+      def groups(part: String): Seq[String] = part.split(':').toSeq.filter(_.nonEmpty).map(_.dropWhile(_ == '0')).map(group => if (group.isEmpty) "0" else group)
+      val gap  = plain.indexOf("::")
+      val all  = if (gap < 0) groups(plain) else {
+        val (before, after) = (groups(plain.take(gap)), groups(plain.drop(gap)))
+        before ++ Seq.fill(8 - before.size - after.size)("0") ++ after
+      }
+      // Those that begin with nothing are of no network: IPv4 again, and this computer itself.
+      if (all.take(4).forall(_ == "0")) all.mkString(":") else all.take(4).mkString(":")
+    }
+  }
 }

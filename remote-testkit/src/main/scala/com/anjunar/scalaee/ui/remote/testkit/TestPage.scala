@@ -215,11 +215,22 @@ final class TestPage private[testkit] (server: TestPage.Server, opened: String) 
     } else if (!isKept) {
       val label = pathOf(element).find(_.tag == "label").flatMap(label => controls.find(labelsOf(_).contains(label)))
       pathOf(element).find(near => near.tag == "button" || near.tag == "input" || near.tag == "a" && near.attributes.contains("href")) match {
-        case Some(link) if link.tag == "a"                             => leave(s"to ${link.attribute("href")}")
+        case Some(link) if link.tag == "a"                             => follow(link.attribute("href"))
         case Some(button) if isControl(button) || !isSubmit(button)    => ()
         case Some(button)                                              => formOf(button).foreach(submit)
         case None                                                      => label.filterNot(isDisabled).foreach(control => if (isTicked(control)) activate(control, Nil) else focusOn(control))
       }
+    }
+  }
+
+  /** To another place on the page the browser goes by itself, and tells the page where it is by then. */
+  private def follow(link: String): Unit = {
+    val here  = entries(entry).takeWhile(_ != '#')
+    val place = link.dropWhile(_ != '#')
+    if (place.isEmpty || !link.startsWith("#") && link.stripSuffix(place) != here) leave(s"to $link")
+    else if (entries(entry) != here + place) {
+      entries = entries.take(entry + 1) :+ (here + place)
+      go(entry + 1)
     }
   }
 

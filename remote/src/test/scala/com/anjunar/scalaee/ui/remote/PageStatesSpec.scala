@@ -1,12 +1,13 @@
 package com.anjunar.scalaee.ui.remote
 
 import com.anjunar.scalaee.property.Property
-import com.anjunar.scalaee.ui.component.{AbstractComponent, AbstractCustomComponent}
+import com.anjunar.scalaee.ui.component.{AbstractComponent, AbstractCustomComponent, UiEnvironment}
 import com.anjunar.scalaee.ui.dsl.DslLayer
 import com.anjunar.scalaee.ui.html.Button.button
 import com.anjunar.scalaee.ui.html.EventDsl.onClick
 import com.anjunar.scalaee.ui.html.TextComponent.text
-import com.anjunar.scalaee.ui.memory.{PageMemory, remembered}
+import com.anjunar.scalaee.ui.memory.{PageMemory, Remembered, remembered}
+import com.anjunar.scalaee.ui.ssr.UiServer
 import org.scalatest.funsuite.AsyncFunSuite
 
 import scala.collection.mutable
@@ -66,6 +67,57 @@ class PageStatesSpec extends AsyncFunSuite {
       assert(told.toSeq == Seq(true, true, false))
       assert(kept(browser).size <= 3)
     }
+  }
+
+  /** A page that cannot say what it remembers, `isBroken` as long, and shows its user each failure. */
+  private final class Failing(isBroken: () => Boolean) {
+    val failures = Property(0)
+    val settings = RemoteSettings.default.withStates(Open).withEnvironment(_ =>
+      new UiEnvironment(UiServer.environment().dispatcher, (_, _) => failures.set(failures.get + 1))
+    )
+    given Remembered[String] = Remembered.of[String](text => if (isBroken()) throw new IllegalStateException("no words") else text)(Some(_))
+    val ui = new RemoteUi(_ => new AbstractCustomComponent {
+      override def compose(): Unit = DslLayer.render(this) {
+        val note = remembered("note", "")
+        button("write")(onClick(_ => note.set(note.get + "x")))
+        text(failures.map(n => s"$n failures")) {}
+      }
+    }, settings)
+  }
+
+  test("a page that fails for good at what it remembers does not do so all the time, and ends when nobody is there") {
+    val failing = new Failing(() => true)
+    val browser = new TestBrowser(failing.ui)
+    for {
+      _     <- shown(browser)
+      _      = press(browser, "write")
+      _     <- until(failing.failures.get == 1)
+      _     <- until(failing.failures.get == 2)
+      early  = browser.session.isOpen
+      _     <- TestBrowser.untilWithin(20)(!browser.read().session.isOpen)
+    } yield {
+      assert(early)
+      assert(browser.session.closed.map(_.code) == Some(RemoteConnection.Broken))
+      // One for each half second, and no other one at the end.
+      assert(failing.failures.get == 10)
+      assert(failing.ui.size == 0)
+    }
+  }
+
+  test("a page whose failure passes, or whose user goes on, goes on") {
+    var isBroken = true
+    val failing  = new Failing(() => isBroken)
+    val browser  = new TestBrowser(failing.ui)
+    for {
+      _ <- shown(browser)
+      _  = press(browser, "write")
+      _ <- TestBrowser.untilWithin(10) { browser.read(); failing.failures.get == 8 }
+      _  = press(browser, "write")
+      _ <- TestBrowser.untilWithin(10) { browser.read(); failing.failures.get == 12 }
+      _  = assert(browser.session.isOpen)
+      _  = isBroken = false
+      _ <- until(kept(browser).lastOption.contains(""":["/","note","xx"]"""))
+    } yield assert(browser.session.isOpen && failing.failures.get <= 13)
   }
 
   test("a page that ends gives what it has at once") {
