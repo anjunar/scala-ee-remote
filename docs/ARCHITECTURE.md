@@ -78,8 +78,11 @@ A connection that the server closes says with its code what follows. The browser
 |---|---|
 | 1008 | The page is over with its session: the document is loaded again (16.9) |
 | 1009 | Its long texts are too long: `over` (16.13) |
-| 1013 | The server has as many pages as it may have. A page that waits for its user goes on waiting (16.14), another one tries again |
+| 1013 | The server has as many pages as it may have, or as many of this user or address (16.6). A page that waits for its user goes on waiting (16.14), another one tries again |
 | 4001 | Nobody uses the page: `parked` (16.14) |
+| 4002 | The page has failed again and again, and another one of it would: `over` (16.12) |
+
+Where it does come again, it is after a quarter of a second at first, and after twice as long each time, up to 15 seconds. It begins anew only when a page has stood for ten seconds: one that is gone as soon as it comes is no success.
 
 * **An event brings the values along.** A handler that reads a control sees what the user saw when they clicked. Values are applied before the handlers run.
 * **The server knows what the user typed.** A value that comes back as the same is no operation, so an answer never overwrites what was typed after it.
@@ -111,7 +114,7 @@ A listener that wants it otherwise says so: `throttle(50.millis)` for a field wh
 | Canvas, clipboard, WebAuthn, anything on `dom.*` | An island (16.13) |
 | A plain file input: the page hears that one was chosen, not its content | `fileUpload` (16.11) |
 
-**What it is at** stands at the document's root, `data-ui-remote`, for the application's style sheet: `connecting`, `connected`, `lost` while there is no connection, `parked` and `busy` (16.14), `over` (16.13).
+**What it is at** stands at the document's root, `data-ui-remote`, for the application's style sheet: `connecting`, `connected`, `lost` while there is no connection, `parked` and `busy` (16.14), `over` (16.12, 16.13).
 
 ### 16.5 Address, Back and Forward
 
@@ -124,7 +127,9 @@ The router is the browser's (12.7) and its history that of the browser: a naviga
 * **After it, or after a restart of the server, the page is made again** at the address the browser shows. What the user typed and had not saved is not lost: the program puts it into the controls of the new page and tells it as if it was typed again, for controls whose `name` is unique. Other state is gone unless it is in the address or saved, or the page leaves it behind (16.12). A deployment is a restart.
 * **`caller`** of the endpoint says who is asking (16.9). A page is given back only to the caller who opened it, over a token of 192 random bits. Which origins may connect is the WebSocket deployment's to say: by default the server's own, so that no other site's page opens one with the visitor's cookies.
 * **`maxPages`** (10,000) limits the memory. A browser beyond it keeps the page as rendered and tries again, one with a page for everybody only when its user wants something (16.14).
-* **What a browser tells takes no more room than it may.** Until it has a page a connection takes 200,000 characters, enough for an address, cookies and what the page before has left behind (16.12), and it is closed after 30 seconds without one. A page remembers long texts of its fields alone, `longestText` of them (4 million characters), and all pages together `mostText` (64 million), a message on its way included. Each has 65,536 for itself beyond that, so that nobody who fills the room keeps the others from their forms. The page of whoever is told that there is no room ends with 1013: its browser keeps what was written, and tells it to another page after some seconds. An address of more than 16,384 characters is none. A limit of pages for each caller does not exist yet; the number of connections is the server's to limit (`ServerOptions.MaxConnections`).
+* **`maxPagesEach`** keeps anybody from taking them all, `RemoteSettings.withMaxPagesEach(most)`; without it there is no such limit. A page counts for the user who is signed in, and else for the address that its browser has come from. A session would be no measure for visitors, since a program begins a new one with each page. Of an address of IPv6 the first 64 bits count, the network, whose other addresses its owner has as well. It counts from before it is made until it has ended, the 30 seconds without a connection included, and for the one that it began with, wherever its browser comes from later. A browser beyond the limit is refused as one beyond `maxPages`; no older page is ended for it, which would be somebody's other window. `whose` says it otherwise: a caller and an address, and `None` for whoever is not counted.
+* **The address is the handshake's to say**, `RemoteHandshake.address`, since a WebSocket's handshake does not have it. `RemoteCdiHandshake` takes the request's `remoteAddr`. Behind a proxy that is the proxy's, unless the server takes it from what the proxy says (`ProxyPeerAddressHandler` of Scala EE HTTP); then all visitors together would have as many pages as one is to have, which is why the limit is not there by itself. A header like `X-Forwarded-For` is to be believed only where nobody gets past the proxy. A page whose address nobody knows is not counted.
+* **What a browser tells takes no more room than it may.** Until it has a page a connection takes 200,000 characters, enough for an address, cookies and what the page before has left behind (16.12), and it is closed after 30 seconds without one. A page remembers long texts of its fields alone, `longestText` of them (4 million characters), and all pages together `mostText` (64 million), a message on its way included. Each has 65,536 for itself beyond that, so that nobody who fills the room keeps the others from their forms. The page of whoever is told that there is no room ends with 1013: its browser keeps what was written, and tells it to another page after some seconds. An address of more than 16,384 characters is none. The number of connections is the server's to limit (`ServerOptions.MaxConnections`).
 * **Several servers** need no shared state. A connection has to come back to its server only for the 30 seconds to be of use; otherwise it finds a new page.
 
 **Threads.** A page has one turn at a time (12.5). A handler runs in a batch, in which nothing may wait, and Scala EE ORM refuses to load there. Work that waits is left to `RemoteUi.later`:
@@ -195,7 +200,7 @@ A message over a WebSocket is no request: it brings no session, no user and no c
 
 ### 16.10 A page in a test
 
-`scala-ee-remote-testkit` is a browser without a browser: a `TestPage` speaks the protocol of 16.3, keeps the tree that it is told, and does what a user does. A field is found by its label and a button by what it reads, as a user finds them; a click goes through the rules of the listeners like the program's `hear`, and does what a browser does by it: a tick changes, a form is sent, `Enter` presses its button, a field that is left says that it has changed. What no user could do fails and says why: a button that is disabled, hidden, or there twice.
+`scala-ee-remote-testkit` is a browser without a browser: a `TestPage` speaks the protocol of 16.3, keeps the tree that it is told, and does what a user does. A field is found by its label and a button by what it reads, as a user finds them; a click goes through the rules of the listeners like the program's `hear`, and does what a browser does by it: a tick changes, a form is sent, `Enter` presses its button, a field that is left says that it has changed. What no user could do fails and says why: a button that is disabled, hidden, or there twice. So does a link that leads away; one to a place on the page changes the address, and the page hears of it, as in a browser.
 
 A call that does something returns when the page is done with it, since the protocol numbers events and says which are done. What a handler leaves to `later`, a timer or a service comes after that, and is waited for: `await` for any condition, and every lookup until there is such an element. No test sleeps.
 
@@ -229,6 +234,8 @@ A page ends with its components: after a reload, after `keepFor`, with the serve
 
 Never in it: a password, a code, a card's data, and any field with `Control.secret()`. It has 32,000 characters at the most, since the browser brings it in one message; beyond that the largest entry stays out. The first answer after a reload does not know it yet: what comes back is there when the page is connected.
 
+**A page that cannot say what it remembers goes on**, and the failure goes to the environment's error handler like any other. An application that shows it to its user changes the page by that, which is a reason to look again. So a failure keeps to the pace of a success, twice a second at the most, and after ten of them in a row the page ends with 4002, if its user has done nothing in between. The browser does not come again by itself, since another page of the same would do the same: it shows what it has, `data-ui-remote` is `over`, and a reload begins anew.
+
 ### 16.13 Islands and long texts
 
 An editor, a map, a chart: what draws at the speed of the hand runs in the browser, as a program of the application's or of a library. The page has an element for it, `island(…)` or, as a field of a form, `islandInput(…)`, and gives it properties and hears its events. That is Scala EE UI's own word for it (its 16.8), and a page says the same here as in the browser.
@@ -236,6 +243,8 @@ An editor, a map, a chart: what draws at the speed of the hand runs in the brows
 **For Remote an island is a field by its name with a hyphen.** It has a `value` if it wants to, and `disabled` and `readOnly` are looked at again on the server. What is in it is its program's: no node of it is counted, and a page that takes over a document leaves it alone. Its code is in the head as long as an island is there, `HeadEntry.module(address)`, and the application serves it like the program of Remote itself.
 
 **What happens inside is the island's first.** The program of Remote hears of every event at the window before anybody else does, and lets go of one from inside an island until that has come out of it: an Escape that has closed the editor's own menu, and was stopped there, does not close the page's window. What comes out counts for the listeners as if it had happened at the island, but not for one that wants `onlySelf`.
+
+**What happens inside wakes no page** that has nothing to do with it: the button that copies a code works while the page sleeps (16.14), and goes on sleeping. It has something to do with it where it listens to the island, for whatever event, to something of its own in the island, or for this very event at an element around it. A page that has lived has its rules in the browser. Of one that has not the server's first answer says it, by `data-ui-hears` at the island's element (Scala EE UI's 16.8). A sign of its user, for a page that waits for one, is given in an island as anywhere.
 
 **It is asked for its value when somebody needs it.** To write down a document takes longer than a key. So the value goes when the pause of the island's listener is over, half a second for an `islandInput`, or with what the user does next; not with a scroll, or with a size that has changed.
 
@@ -253,11 +262,13 @@ A living page costs the server its tree. So there is one only while somebody use
 |---|---|
 | `AtOnce` | When the document is there. That is what holds if nothing is said |
 | `OnSign` | With the first sign of a human: the pointer moves, a finger or a button goes down, a key, the wheel |
-| `OnTouch` | When its user wants something of it: they click where no link is, enter or choose something, send a form, scroll a list |
+| `OnTouch` | When its user wants something of it: they click where no link is, enter or choose something, send a form, scroll a list. In an island only where the page listens (16.13) |
 
 `RemoteUi.waking(isSignedIn)` answers with the first for who is signed in and with the second for everybody else, and from four fifths of `maxPages` on with the third. A robot gives no sign, so there is no list of robots. A link leads to the next document without a page, and a form with an `action` is sent by the browser: what works without JavaScript needs none. A page that is never to live leaves the program out. A document that waits says nothing of who reads it, so everybody may get the same one from a cache.
 
 **The first click counts.** What a user clicks and sends before their page is there, and there is always a moment of that, also with `AtOnce`, the program keeps. The new page gets first what was entered and then the clicks, in their order. It gets them only if they mean the same as before: for each, what was clicked and what is around it, among others of its kind, has to read as it did. A list whose rows have moved up meanwhile hears nothing of it, for it would be the wrong row that is deleted. Nor is a form sent where one of the entries found no field any more. The user sees that nothing has happened, and clicks again. Of other events nothing is kept, and what an island says before there is a page nobody hears.
+
+**A fold is the browser's, unless it is the page's.** A `details` that its user has opened before the page was there, or while it was parked, stays open: the tree of the new page says nothing of it, and an attribute `open` that it does not name is left alone. Where the page hears the `click` at the `summary`, it opens the fold itself, mostly with something in it that is not there yet. That one is closed again when the page comes, which then hears of the click. The other way round, a fold that the tree has open and its user has closed before is open again.
 
 **When a page is parked** the browser knows and the server decides. With its ping, every 20 seconds, the program says for how long its user has done nothing, and for how long the window has not been seen. It does not while a file is on its way, or an event that the page has not finished. `RemoteSettings.withParking` says by the caller how long is too long:
 

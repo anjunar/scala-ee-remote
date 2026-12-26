@@ -143,8 +143,19 @@ RemoteUi.keepOpen()                                                     // in a 
 
 What a parked page does not remember is what a restart loses: give controls a unique `name`, and see
 [what the user has not saved](#what-the-user-has-not-saved). For the style sheet the document's root has `data-ui-remote`: `connecting`,
-`connected`, `lost`, `parked`, and `busy` if the server had no room for a page that somebody wanted to use. The sample has a page for
+`connected`, `lost`, `parked`, `busy` if the server had no room for a page that somebody wanted to use, and `over` for one that ended for good:
+its texts were too long, or it failed again and again. The sample has a page for
 everybody at http://127.0.0.1:8080/welcome.
+
+The server has 10,000 pages at the most, `withMaxPages`. So that nobody takes them all:
+
+```scala
+RemoteSettings.default.withMaxPagesEach(20)                             // of a user, or of an address where nobody is signed in
+```
+
+The address is what the endpoint's handshake says. `RemoteCdiHandshake` has the request's; behind a proxy the server has to be told to believe it
+(`ProxyPeerAddressHandler` in Scala EE HTTP), or all visitors count as one. Without CDI, override `address` of `RemoteHandshake`. The second
+argument of `withMaxPagesEach` says otherwise for whom a page counts.
 
 ## Files
 
@@ -181,7 +192,7 @@ island("sales-chart", HeadEntry.module("/charts.js")) {
 islandInput("office-stars", HeadEntry.module("/office-stars.js"))(_.stars) {}
 ```
 
-Any custom element will do. One in Scala.js is filled with `IslandElement.define` of Scala EE UI; the sample's
+What happens in an island wakes no parked page, unless the page listens there. Any custom element will do. One in Scala.js is filled with `IslandElement.define` of Scala EE UI; the sample's
 [stars](sample/src/main/resources/office-stars.js) are some lines of JavaScript. The application serves the program, as it does Remote's.
 
 A field may hold long texts: of one that the server knows it gets only what is new. `RemoteSettings.withLongestText` is the limit, 4 million
@@ -238,8 +249,7 @@ The design, with the reasons for it and what it costs, is in [docs/ARCHITECTURE.
   [the small one for Markdown](https://github.com/anjunar/scala-ee-ui-ember/blob/v3.8.0/docs/MARKDOWN-ISLAND.md).
 * `remoteView`, a page on the server within a page of the browser's own.
 * The plug-in for sbt with `remoteCheck`, which finds calls into the browser in the code of a page.
-* A limit for the nodes of one page, for the messages of a browser in a second and for the pages of one session, and the warning when
-  a handler takes long.
+* A limit for the nodes of one page and for the messages of a browser in a second, and the warning when a handler takes long.
 * `template/`, an application to begin with. [`sample`](sample) is one with a sign-in, but part of this build.
 * What a GraalVM native image needs to know. Nobody has tried one, nor a real phone.
 
