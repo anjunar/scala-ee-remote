@@ -9,7 +9,7 @@ gets one ready-made program of 15 KB with gzip, the same for every application.
 Scala EE Remote is a member of the [Scala EE family](https://docs.anjunar.com/en/start/family), Jakarta EE's concepts in
 Scala 3. The family's entry on GitHub, with a link to every library: [anjunar/scala-ee](https://github.com/anjunar/scala-ee)
 
-**0.10 is a preview**: a later version may still change what an application calls.
+**0.11 is a preview**: a later version may still change what an application calls.
 
 [The guide](https://docs.anjunar.com/en/guides/ui/remote) builds an application step by step, a list of tasks over a database. Its
 [code](https://github.com/anjunar/scala-ee-docs/tree/master/examples/ui-remote) runs with `sbt dev`.
@@ -24,10 +24,10 @@ it: an application of theirs does not run with this one unchanged, and what this
 
 ```scala
 libraryDependencies ++= Seq(
-  "com.anjunar" %% "scala-ee-remote"         % "0.10.1",
-  "com.anjunar" %% "scala-ee-remote-cdi"     % "0.10.1",        // the contexts of CDI in a page
-  "com.anjunar" %% "scala-ee-remote-forms"   % "0.10.1",        // forms over models outlive a restart
-  "com.anjunar" %% "scala-ee-remote-testkit" % "0.10.1" % Test, // a page in a test
+  "com.anjunar" %% "scala-ee-remote"         % "0.11.0",
+  "com.anjunar" %% "scala-ee-remote-cdi"     % "0.11.0",        // the contexts of CDI in a page
+  "com.anjunar" %% "scala-ee-remote-forms"   % "0.11.0",        // forms over models outlive a restart
+  "com.anjunar" %% "scala-ee-remote-testkit" % "0.11.0" % Test, // a page in a test
   "com.anjunar" %% "scala-ee-websocket"      % "1.1.0"          // the server
 )
 ```
