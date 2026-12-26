@@ -134,6 +134,25 @@ class TestPageSpec extends AnyFunSuite {
     assert(!shown.text.contains("Hidden"))
   }
 
+  test("a link to a place on the page leaves nothing, and Back leads from it") {
+    val shown = page {
+      tag("a", "href" -> "#end")(text("To the end") {})
+      tag("a", "href" -> "/start?a=b#top")(text("To the top") {})
+      tag("a", "href" -> "/start#top")(text("Without the query") {})
+      tag("p", "id" -> "end")(text("The end") {})
+    }
+    shown.link("To the end").click()
+    assert(shown.address == "/start?a=b#end")
+    shown.link("To the end").click()
+    shown.link("To the top").click()
+    assert(shown.address == "/start?a=b#top")
+    shown.back()
+    assert(shown.address == "/start?a=b#end")
+    shown.back()
+    assert(shown.address == "/start?a=b")
+    assert(intercept[AssertionError](shown.link("Without the query").click()).getMessage.contains("leaves the page to /start#top"))
+  }
+
   test("selectors are those of a style sheet") {
     val shown = page {
       div {
