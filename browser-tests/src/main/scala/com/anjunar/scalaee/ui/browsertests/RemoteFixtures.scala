@@ -22,7 +22,8 @@ import com.anjunar.scalaee.ui.html.Div.div
 import com.anjunar.scalaee.ui.html.EventDsl.{on, onClick}
 import com.anjunar.scalaee.ui.html.Head.head
 import com.anjunar.scalaee.ui.html.Heading.heading
-import com.anjunar.scalaee.ui.html.Island.{give, island}
+import com.anjunar.scalaee.ui.html.Island
+import com.anjunar.scalaee.ui.html.Island.give
 import com.anjunar.scalaee.ui.html.Li.li
 import com.anjunar.scalaee.ui.html.Paragraph.paragraph
 import com.anjunar.scalaee.ui.html.TextComponent.text
@@ -66,6 +67,8 @@ trait RemotePages {
   def island: Page
   @At("/shelf")
   def shelf: Page
+  @At("/folds")
+  def folds: Page
 }
 
 object RemotePages extends PageContract[RemotePages] {
@@ -87,9 +90,12 @@ final class RemoteDocument(url: String, environment: UiEnvironment, world: Remot
   val count: Property[Int]       = Property(0)
   var note: IslandInput          = null
 
-  private def section(content: AbstractComponent ?=> Unit): ElementComponent = new ElementComponent {
-    val tagName                  = "section"
-    override def compose(): Unit = render(this)(content)
+  private final class Tag(val tagName: String, content: Tag ?=> Unit) extends ElementComponent {
+    override def compose(): Unit = render(this)(content(using this))
+  }
+  private def section(content: AbstractComponent ?=> Unit): ElementComponent                   = new Tag("section", content)
+  private def tag(name: String, id: String)(content: Tag ?=> Unit)(using AbstractComponent): Unit = {
+    val _ = DslLayer.child(new Tag(name, content)) { AttributeDsl.id = id }
   }
 
   private def press(name: String)(handler: => Unit)(using AbstractComponent): Unit = {
@@ -198,6 +204,28 @@ final class RemoteDocument(url: String, environment: UiEnvironment, world: Remot
     })
 
     def shelf: Page = Shelf()
+
+    // What the browser opens itself and what the page does, and islands that the page listens to and does not.
+    def folds: Page = Future.successful(section {
+      tag("details", "own") { tag("summary", "own-title")(text("The browser's") {}); paragraph { text("What it hides") {} } }
+      val isOpen = Property(false)
+      tag("details", "led") {
+        val led = summon[AbstractComponent]
+        val _   = led.own(isOpen.observe(open => if (open) AttributeDsl.setAttribute("open", "") else AttributeDsl.removeAttribute("open")))
+        tag("summary", "led-title") {
+          text("The page's") {}
+          on("click", EventRule.prevent) { _ => world.sent += "led"; isOpen.set(!isOpen.get) }
+        }
+        when(isOpen)(paragraph { text("What the page has for it") {} })
+      }
+      Island.island("quiet-box") { id = "quiet" }
+      div {
+        onClick(_ => world.sent += "around")
+        Island.island("quiet-box") { id = "amid" }
+      }
+      Island.island("heard-box") { id = "heard"; on("told")(_ => world.sent += "told") }
+      press("beside")(world.sent += "beside")
+    })
   }
 
   private object Shelf {

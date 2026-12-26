@@ -239,3 +239,176 @@ test('a page that the browser has kept while another one was shown waits as it d
   expect(await leaveAndReturn()).toBe('parked');
   await isState(page, 'connected');
 });
+
+// What the browser does by itself while there is no page: a fold that its user opens, and an island.
+
+const isOpen = (page, fold) => page.evaluate(fold => document.querySelector(fold).open, fold);
+const isShown = (page, fold, text) => expect(page.locator(`${fold} p`)).toHaveText(text);
+
+for (const [way, openIt] of Object.entries({
+  'a click': page => page.click('#own-title'),
+  'a key': async page => { await page.focus('#own-title'); await page.keyboard.press('Enter'); },
+})) test(`what its user has opened stays open when the page comes: ${way}`, async ({ page }) => {
+  await open(page, '/remote/folds', 'touch', 50);
+  await page.evaluate(() => {
+    window.shutAgain = 0;
+    document.querySelector('#own').addEventListener('toggle', event => { if (!event.target.open) window.shutAgain++; });
+  });
+  await openIt(page);
+  expect(await isOpen(page, '#own')).toBe(true);
+  await page.click('#beside');
+  await isState(page, 'connected');
+  await expect.poll(() => sent(page)).toEqual(['beside']);
+  expect(await isOpen(page, '#own')).toBe(true);
+  expect(await page.evaluate(() => window.shutAgain)).toBe(0);
+  await page.click('#own-title');
+  expect(await isOpen(page, '#own')).toBe(false);
+});
+
+test('a fold that the page opens itself is open once it has something in it', async ({ page }) => {
+  await open(page, '/remote/folds', 'touch', 50);
+  await page.click('#led-title');
+  await isShown(page, '#led', 'What the page has for it');
+  expect(await isOpen(page, '#led')).toBe(true);
+  expect(await sent(page)).toEqual(['led']);
+  await page.click('#led-title');
+  await expect(page.locator('#led p')).toHaveCount(0);
+  await expect.poll(() => isOpen(page, '#led')).toBe(false);
+});
+
+test('of a page that was parked the browser\'s fold is as it was left, and the page\'s own begins anew', async ({ page }) => {
+  await ownTime(page);
+  await open(page, '/remote/folds');
+  await isState(page, 'connected');
+  await page.click('#own-title');
+  await page.click('#led-title');
+  await isShown(page, '#led', 'What the page has for it');
+  await wait(page, 6);
+  await isState(page, 'parked');
+  expect(await isOpen(page, '#led')).toBe(true);
+  await page.click('#beside');
+  await isState(page, 'connected');
+  expect(await isOpen(page, '#own')).toBe(true);
+  expect(await isOpen(page, '#led')).toBe(false);
+  await expect(page.locator('#led p')).toHaveCount(0);
+
+  // One that is opened while the page is parked, which comes by that.
+  await page.click('#own-title');
+  await wait(page, 6);
+  await isState(page, 'parked');
+  await page.click('#own-title');
+  await isState(page, 'connected');
+  expect(await isOpen(page, '#own')).toBe(true);
+  await page.click('#led-title');
+  await isShown(page, '#led', 'What the page has for it');
+});
+
+test.describe('on a telephone', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 800 } });
+  test('the first touch opens a fold, and it stays open', async ({ page }) => {
+    await open(page, '/remote/folds', 'touch', 50);
+    await page.tap('#own-title');
+    await isState(page, 'connected');
+    expect(await isOpen(page, '#own')).toBe(true);
+    await page.tap('#led-title');
+    await isShown(page, '#led', 'What the page has for it');
+    expect(await isOpen(page, '#led')).toBe(true);
+  });
+});
+
+/** What the programs of the islands would make. */
+const fill = page => page.evaluate(() => {
+  for (const island of document.querySelectorAll('quiet-box,heard-box'))
+    if (!island.firstChild) island.innerHTML = '<button type="button">Copy</button><input><form><button>Look</button></form>';
+  window.addEventListener('submit', event => { if (event.target.closest('quiet-box')) event.preventDefault(); }, true);
+});
+const useQuietly = async (page, island) => {
+  await page.fill(`${island} input`, 'nobody hears');
+  await page.press(`${island} input`, 'Enter');
+};
+
+test('what happens in an island wakes a page that listens there, and no other', async ({ page }) => {
+  await open(page, '/remote/folds', 'touch');
+  await fill(page);
+  await useQuietly(page, '#quiet');
+  await page.click('#quiet button >> nth=0');
+  await page.click('#quiet form button');
+  await useQuietly(page, '#amid');
+  await staysParked(page);
+  // The element around this one hears a click, as in a page that is there.
+  await page.click('#amid button >> nth=0');
+  await isState(page, 'connected');
+  await expect.poll(() => sent(page)).toEqual(['around']);
+  await expect(page.locator('#quiet input')).toHaveValue('nobody hears');
+
+  await open(page, '/remote/folds', 'touch');
+  await fill(page);
+  await page.click('#heard button >> nth=0');
+  await isState(page, 'connected');
+
+  await open(page, '/remote/folds', 'touch');
+  await fill(page);
+  await page.fill('#heard input', 'somebody may');
+  await isState(page, 'connected');
+});
+
+test('a page that has lived sleeps on while only an island is used', async ({ page }) => {
+  await ownTime(page);
+  await open(page, '/remote/folds', 'touch');
+  await page.click('#beside');
+  await isState(page, 'connected');
+  await fill(page);
+  await wait(page, 6);
+  await isState(page, 'parked');
+  const before = (await server(page)).told;
+  await useQuietly(page, '#quiet');
+  await page.click('#quiet button >> nth=0');
+  await useQuietly(page, '#amid');
+  await page.waitForTimeout(100);
+  await isState(page, 'parked');
+  expect((await server(page)).told).toBe(before);
+  await page.click('#heard button >> nth=0');
+  await isState(page, 'connected');
+  expect(await server(page)).toMatchObject({ made: 2, alive: 1 });
+});
+
+// How a page ends that does not come about.
+
+const asked = page => page.evaluate(() => remoteFixtures.told(0).filter(text => text.startsWith('{"open"')).length);
+
+test('a page that is gone as soon as it comes is asked for less and less often', async ({ page }) => {
+  await ownTime(page);
+  await open(page, '/remote/shelf');
+  await isState(page, 'connected');
+  await wait(page, 1);
+  expect(await asked(page)).toBe(1);
+  // One that has stood for a while comes back at once.
+  await page.evaluate(() => remoteFixtures.end(4000));
+  await page.clock.runFor(500);
+  await isState(page, 'connected');
+  expect(await asked(page)).toBe(2);
+
+  await page.evaluate(() => { window.ends = setInterval(() => remoteFixtures.end(4000), 50); });
+  await page.clock.runFor(60_000);
+  const often = await asked(page);
+  expect(often).toBeGreaterThan(5);
+  expect(often).toBeLessThan(25);
+  await page.evaluate(() => clearInterval(window.ends));
+  await page.clock.runFor(25_000);
+  await isState(page, 'connected');
+});
+
+test('a page that fails again and again is not asked for any more, and shows what it had', async ({ page }) => {
+  await ownTime(page);
+  await open(page, '/remote/shelf');
+  await isState(page, 'connected');
+  await page.fill('#subject', 'to be copied');
+  await page.evaluate(() => remoteFixtures.end(4002));
+  await isState(page, 'over');
+  await move(page);
+  await page.click('#play');
+  await wait(page, 2);
+  await isState(page, 'over');
+  expect(await asked(page)).toBe(1);
+  await expect(page.locator('#subject')).toHaveValue('to be copied');
+});

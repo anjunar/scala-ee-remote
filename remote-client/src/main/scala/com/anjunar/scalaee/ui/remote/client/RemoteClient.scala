@@ -24,7 +24,7 @@ trait Pipe extends js.Object {
   *   opens a way to the server. Its first argument is to be called when messages can be sent, the second with each
   *   message of the server, the third when the way is gone, with a WebSocket's code of the reason: 1008 says that the
   *   server has no page for this browser any more, or refuses it, 1009 that it has told more than the page takes, 1013 that
-  *   there is no room for one now, and 4001 that the page is parked.
+  *   there is no room for one now, 4001 that the page is parked, and 4002 that it fails again and again.
   * @param wake
   *   what the document waits for before it asks the server for its page: `sign` for a sign of its user, `touch` until they
   *   want something of it, `null` for nothing
@@ -44,10 +44,12 @@ final class RemoteClient(
   // Whether the server has answered which page this is. Until then it is not told what the user does: it would take the
   // first event it hears of for the next one.
   private var isMet             = false
-  // Whether this page is one no more: it would be told again what was too much.
+  // Whether this page is one no more: it would be told again what was too much, or fail again.
   private var isOver            = false
   private var token             = ""
+  // How often in a row the way was lost, and since when there is a page on this one.
   private var losses            = 0
+  private var metAt             = 0.0
   private var silence           = 0
 
   // The ways to the server that were opened until now, and the number of the one in use, or 0.
@@ -142,7 +144,7 @@ final class RemoteClient(
     dragging.listen()
     val changed: js.Function1[dom.Event, Unit] = event => {
       noteTyped(event.target)
-      want()
+      if (isForPage(event)) want()
     }
     window.addEventListener("input", changed, true)
     window.addEventListener("change", changed, true)
@@ -223,11 +225,28 @@ final class RemoteClient(
 
   private def isHidden: Boolean = isTrue(document.asInstanceOf[js.Dynamic].hidden)
 
+  /** Whether a page would have to do with `event`. One in an island is its program's, which works without the page, unless the page listens
+    * to that island, or for such an event around it. Of a page that has not lived yet the server's first answer says that.
+    */
+  private def isForPage(event: dom.Event): Boolean = {
+    val kind       = event.`type`
+    var node       = event.target.asInstanceOf[dom.Node]
+    var isInIsland = false
+    var isHeard    = last == 0 && isInside(event.target, s"[data-ui-hears~='*'],[data-ui-hears~=$kind]", null)
+    while (node != null) {
+      val isOne = isIsland(node)
+      if (isOne) isInIsland = true
+      each(rulesOf(node))(rule => if ((isOne || strictEquals(rule(0), kind)) && isForServer(rule)) isHeard = true)
+      node = node.parentNode
+    }
+    isHeard || !isInIsland
+  }
+
   /** Keeps what the page is to answer until there is one: a click that is not the browser's as at a link, and a form that is not sent to an
     * address.
     */
   private val hold: js.Function1[dom.Event, Unit] = event =>
-    if (!isMet && !isOver && container.contains(event.target.asInstanceOf[dom.Node]) && (event.defaultPrevented || !isInside(event.target, "a[href],form[action]", null))) {
+    if (!isMet && !isOver && container.contains(event.target.asInstanceOf[dom.Node]) && (event.defaultPrevented || !isInside(event.target, "a[href],form[action]", null)) && isForPage(event)) {
       if (event.`type` == "submit") event.preventDefault()
       held.push(event)
       want()
@@ -328,6 +347,7 @@ final class RemoteClient(
       code =>
         if (way == mine) {
           val wasMet = isMet
+          if (isStanding) losses = 0
           way = 0
           isUp = false
           isMet = false
@@ -344,7 +364,7 @@ final class RemoteClient(
           // The page is this browser's no more, since the user has signed out or another one is there: what is shown now is
           // the document's to say.
           else if (code == Refused && token != "") window.location.reload()
-          else if (code == TooLong) {
+          else if (code == TooLong || code == Broken) {
             isOver = true
             token = ""
             state("over")
@@ -361,6 +381,9 @@ final class RemoteClient(
     )
     next
   }
+
+  /** Whether the page has come about. One that comes and is gone at once has not, and the next one may be like it. */
+  private def isStanding: Boolean = isMet && now - metAt >= Settled
 
   private def state(name: String): Unit = document.documentElement.setAttribute(StateAttribute, name)
 
@@ -385,6 +408,7 @@ final class RemoteClient(
   private def tick(): Unit =
     if (isUp) {
       silence += 1
+      if (isStanding) losses = 0
       if (silence > 2) pipe.close()
       else {
         val message = js.Dynamic.literal(ping = 1)
@@ -487,7 +511,7 @@ final class RemoteClient(
 
   /** From here on the server is told what the user does, beginning with what it has not done yet. */
   private def welcome(): Unit = {
-    losses = 0
+    metAt = now
     isMet = true
     isWanted = false
     each(undone)(event => write(event))
@@ -684,15 +708,23 @@ final class RemoteClient(
       val element    = node.asInstanceOf[dom.Element]
       val attributes = dictionary[String](part, 1)
       val properties = dictionary[js.Any](part, 4)
+      val isFold     = element.nodeName == "DETAILS"
       each(element.asInstanceOf[js.Dynamic].getAttributeNames().asInstanceOf[js.Array[String]]) { name =>
-        // An input's `value` attribute is what the server's first rendering made of its value, which is a property here.
-        if (!has(attributes, name) && name != StateAttribute && !(name == "value" && element.nodeName == "INPUT")) element.removeAttribute(name)
+        // An input's `value` attribute is what the server's first rendering made of its value, which is a property here. What its user has
+        // opened is open.
+        if (!has(attributes, name) && name != StateAttribute && !(name == "value" && element.nodeName == "INPUT") && !(name == "open" && isFold))
+          element.removeAttribute(name)
       }
       setAttributes(element, attributes)
       val hasChildren = part.length > 2 && !strictEquals(part(2), 0)
       // What is in an island is its program's.
       if (element.nodeName != "TEXTAREA" && (hasChildren || !isIsland(element)))
         takeChildren(element, if (hasChildren) part(2).asInstanceOf[js.Array[js.Any]] else js.Array())
+      // The page opens this one itself, and does so once it hears of the click: until then nothing is open.
+      if (isFold && !has(attributes, "open")) {
+        val summary = element.querySelector(":scope>summary")
+        if (summary != null && hears(summary, "click")) element.removeAttribute("open")
+      }
       setStyles(element, dictionary[String](part, 3))
       // One that the user has changed goes on as it is: with its text it would lose the cursor, and what can be undone.
       val goesOn = isIsland(element) && orNull(edits.get(nameOf(element))) != null && !isForUser(element)
@@ -956,8 +988,14 @@ final class RemoteClient(
   /** Those of the page, and not what is in its islands. */
   private def controls(): js.Array[dom.Element] =
     listed[dom.Element](container.asInstanceOf[dom.Element].querySelectorAll("input,textarea,select,[name]")).asInstanceOf[js.Dynamic]
-      .filter(((element: dom.Element) => isControl(element) && (last == 0 || isNumbered(element))): js.Function1[dom.Element, Boolean])
+      .filter(((element: dom.Element) => isControl(element) && (if (last == 0) !isInIsland(element) else isNumbered(element))): js.Function1[dom.Element, Boolean])
       .asInstanceOf[js.Array[dom.Element]]
+
+  private def isInIsland(element: dom.Element): Boolean = {
+    var node = element.parentNode
+    while (node != null && !isIsland(node)) node = node.parentNode
+    node != null
+  }
 
   private def isControl(element: dom.Element): Boolean =
     element.nodeName == "INPUT" || element.nodeName == "TEXTAREA" || element.nodeName == "SELECT" || isIsland(element)
@@ -1076,6 +1114,9 @@ final class RemoteClient(
 
   private def has(rule: Rule, flag: Int): Boolean = (rule(1).asInstanceOf[Int] & flag) != 0
 
+  /** Whether the server hears of what `rule` is for, and not the browser alone does what it says. */
+  private def isForServer(rule: Rule): Boolean = has(rule, EventRule.OneAtATime) || !has(rule, EventRule.Silent)
+
   private def hears(node: dom.Node, kind: String): Boolean =
     rulesOf(node).asInstanceOf[js.Dynamic].some(((rule: Rule) => strictEquals(rule(0), kind)): js.Function1[Rule, Boolean]).asInstanceOf[Boolean]
 
@@ -1147,7 +1188,7 @@ final class RemoteClient(
           else {
             val key = event.`type` + " " + place
             if (has(rule, EventRule.OneAtATime) && waiting.has(key)) refused.push(js.Array[js.Any](place, ""))
-            else if (has(rule, EventRule.OneAtATime) || !has(rule, EventRule.Silent)) {
+            else if (isForServer(rule)) {
               pace = Math.min(pace, paceOf(event, rule))
               if (has(rule, EventRule.OneAtATime)) once.push(key)
             }
@@ -1509,6 +1550,12 @@ object RemoteClient {
 
   /** The server parks a page that nobody uses. */
   private final val Parked = 4001
+
+  /** The page fails again and again, and so would another one. */
+  private final val Broken = 4002
+
+  /** After how many milliseconds a page has come about. */
+  private final val Settled = 10000
 
   /** Of the documents that wait for more than a sign of their user. */
   private final val OnTouch = "touch"
