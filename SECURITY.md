@@ -20,6 +20,7 @@ project has one maintainer, so an answer can take some days.
 
 | Version | Security fixes |
 |---|---|
-| `master` (0.11.0-SNAPSHOT) | yes, first of all |
+| `master` (0.12.0-SNAPSHOT) | yes, first of all |
+| 0.11.x | yes |
 | 0.10.x | yes |
 | 0.9.x | yes |

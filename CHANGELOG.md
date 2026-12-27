@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.11.0 (2026-12-26)
+## 0.12.0 (not released)
+
+## 0.11.0 (2026-12-27)
 
 * **A limit for the pages of one user or address**: `RemoteSettings.withMaxPagesEach(20)`. A page counts for the user who is signed in, and else for the
   address that its browser has come from, of IPv6 for the first 64 bits; a function of the application's says it otherwise. The address is what
