@@ -14,6 +14,9 @@ import com.anjunar.scalaee.websocket.{HandshakeRequest, HandshakeResponse, Serve
   */
 @reflect class RemoteCdiHandshake(current: CurrentRequest, browser: BrowserSession) extends RemoteHandshake {
 
+  /** The request's, which is the browser's also behind a proxy where the server knows it (Scala EE HTTP's `ProxyPeerAddressHandler`). */
+  override protected def address(request: HandshakeRequest): Option[String] = Option(current.request.remoteAddr).filter(_.nonEmpty)
+
   override def modifyHandshake(config: ServerEndpointConfig, request: HandshakeRequest, response: HandshakeResponse): Unit = {
     super.modifyHandshake(config, request, response)
     config.userProperties(RemoteCdiHandshake.Key) =

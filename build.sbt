@@ -13,8 +13,8 @@
 //                  whole way, from the browser's request to the page and back. Not published.
 //   browser-tests  the pages of the Playwright suite in npm/browser-tests. Not published.
 //
-// The code came from Scala EE UI, where it was scala-ee-ui-remote up to 84badb7. It needs Scala EE UI 1.3 for two openings,
-// the nodes of a server render and the cookies of the browser that shows a tree.
+// The code came from Scala EE UI, where it was scala-ee-ui-remote up to 84badb7. It needs Scala EE UI 1.5 for two openings,
+// the nodes of a server render and the cookies of the browser that shows a tree, and for what a server render says of islands.
 //
 // Release: the version is in version.sbt; `publishAllLocal` publishes to the local Ivy repository, and `publishAllSigned`
 // stages signed for Maven Central, where scripts/publish-central.ps1 brings the bundle to. Nothing here publishes by itself.
@@ -64,8 +64,8 @@ lazy val scalajsLibraryV = "1.23.0"
 lazy val mapperV         = "1.1.0"
 lazy val scalatestV      = "3.2.19"
 
-/** Scala EE UI with its islands and with the two openings. */
-lazy val uiV = "1.4.0"
+/** Scala EE UI with its islands, what it says of them, and with the two openings. */
+lazy val uiV = "1.5.0"
 def ui(modules: String*): Seq[ModuleID] = modules.map(module => "com.anjunar" %% s"scala-ee-ui-$module" % uiV)
 
 // Reflection's api and runtime have to be of one release on every class path (its check F1).
@@ -150,12 +150,12 @@ lazy val remoteCdi = project
 /** What was entered in a form over a model, for the page that is made again (16.12). */
 lazy val remoteForms = project
   .in(file("remote-forms"))
-  .dependsOn(remote)
+  .dependsOn(remote, remoteTestkit % Test)
   .enablePlugins(ScalaEeReflectionPlugin)
   .settings(
     name            := "scala-ee-remote-forms",
     reflectionScope := ReflectionScope.Annotated,
-    libraryDependencies ++= ui("forms") ++ Seq(
+    libraryDependencies ++= ui("forms") ++ ui("browser-forms").map(_ % Test) ++ Seq(
       "com.anjunar"   %% "scala-ee-json-mapper-time" % mapperV,
       "org.scalatest" %% "scalatest"                 % scalatestV % Test
     )

@@ -35,17 +35,26 @@ final case class RemoteCaller(session: Option[HttpSession], user: Option[String]
 
 private[remote] object RemoteCaller {
 
-  /** Where the handshake leaves it among the connection's properties. */
-  val Key = "com.anjunar.scalaee.ui.remote.caller"
+  /** Where the handshake leaves it among the connection's properties, and the address that the browser has come from. */
+  val Key        = "com.anjunar.scalaee.ui.remote.caller"
+  val AddressKey = "com.anjunar.scalaee.ui.remote.address"
 }
 
 /** Reads from a connection's handshake who asks: the session, and the user that the application's security has set for the
-  * request. One that knows its users in another way overrides [[user]].
+  * request. One that knows its users in another way overrides [[user]], and one that knows where a browser comes from, [[address]].
   */
 @reflect class RemoteHandshake extends ServerEndpointConfig.Configurator {
 
   protected def user(request: HandshakeRequest): Option[String] = request.userPrincipal.map(_.name)
 
-  override def modifyHandshake(config: ServerEndpointConfig, request: HandshakeRequest, response: HandshakeResponse): Unit =
+  /** The address that the browser has come from, for [[RemoteSettings.withMaxPagesEach]]. A handshake of WebSocket does not know it, and so
+    * there is none here; the one of `scala-ee-remote-cdi` has the request's. Behind a proxy it is in a header that the proxy sets, such as
+    * `X-Forwarded-For`: read one only where nobody gets past the proxy, since a browser can send any.
+    */
+  protected def address(request: HandshakeRequest): Option[String] = None
+
+  override def modifyHandshake(config: ServerEndpointConfig, request: HandshakeRequest, response: HandshakeResponse): Unit = {
     config.userProperties(RemoteCaller.Key) = RemoteCaller(request.httpSession, user(request))
+    address(request).foreach(config.userProperties(RemoteCaller.AddressKey) = _)
+  }
 }

@@ -36,6 +36,12 @@ abstract class RemoteEndpoint(ui: RemoteUi) {
     */
   protected def caller(session: Session): Any = session.userProperties.getOrElse(RemoteCaller.Key, None)
 
+  /** The address that the browser has come from, as the connection's [[RemoteHandshake]] says it, if it does: for
+    * [[RemoteSettings.withMaxPagesEach]]. A page goes on for its caller also from another one, as a telephone has them.
+    */
+  protected def address(session: Session): Option[String] =
+    session.userProperties.get(RemoteCaller.AddressKey).collect { case address: String => address }
+
   /** The connection is over, however it ended. Runs once, last. The page may live on, for another connection. */
   protected def left(): Unit = ()
 
@@ -111,7 +117,10 @@ abstract class RemoteEndpoint(ui: RemoteUi) {
       connection = Some(here)
       page = Option(message.text("token")).filter(_.nonEmpty)
         .flatMap(ui.resume(_, message.int("last"), who, here))
-        .orElse(if (url.startsWith("/")) ui.open(url, message.short("cookies"), message.text("state"), message.has("token"), session, who, here) else None)
+        .orElse(
+          if (url.startsWith("/")) ui.open(url, message.short("cookies"), message.text("state"), message.has("token"), session, who, address(session), here)
+          else None
+        )
       if (page.isEmpty) session.close(CloseReason(RemoteConnection.Full, "no page now"))
     }
 }

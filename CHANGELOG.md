@@ -1,6 +1,24 @@
 # Changelog
 
-## 0.11.0 (not released)
+## 0.11.0 (2026-12-26)
+
+* **A limit for the pages of one user or address**: `RemoteSettings.withMaxPagesEach(20)`. A page counts for the user who is signed in, and else for the
+  address that its browser has come from, of IPv6 for the first 64 bits; a function of the application's says it otherwise. The address is what
+  `RemoteHandshake.address` answers: `RemoteCdiHandshake` takes the request's, which is right behind a proxy too where the server knows it, and any
+  other handshake has to say it. Without the setting there is no such limit, as before.
+* **What a user has opened stays open when the page comes.** A `details` that somebody opened before there was a page, or while it was parked, was
+  closed by the page's first message, since its tree says nothing of that. One whose `summary` the page itself hears a `click` of is still the page's:
+  it opens once the page has done so, and not empty before.
+* **What happens in an island wakes a parked page only where the page listens**: at the island, in it, or for such an event around it. Everything
+  else in it is its program's, which needs no page. Of a page that has never lived the document says it, by Scala EE UI 1.5's `data-ui-hears`. The
+  click that wakes a page after that counts, whatever was entered in an island's own fields.
+* **A page that fails again and again comes to an end.** One that could not say what it remembers was asked again at once, and where the application
+  shows its user the failure, which changes the page, that went round without an end. It is asked twice a second at the most now, and after ten
+  failures in a row, with nothing done by its user, it ends with 4002: the browser shows it as it is, `data-ui-remote` is `over`, and asks for no other.
+* **A page that comes and is gone at once is asked for less and less often**, up to every 15 seconds, as a server that does not answer. The browser
+  began anew with every page that came about, four times a second.
+* **In the test kit a link to a place on the page**, `#details`, leaves the page no more: the address changes, and Back leads from it.
+* **It is built with Scala EE UI 1.5.0**, whose forms keep nothing of a field that they have refused.
 
 ## 0.10.1 (2026-12-24)
 
