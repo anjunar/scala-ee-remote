@@ -55,17 +55,17 @@ ThisBuild / versionScheme := Some("early-semver")
 ThisBuild / scalaVersion  := scalaV
 ThisBuild / scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked")
 
-lazy val webSocketV      = "1.1.0"
-lazy val reflectionV     = "1.1.0"
-lazy val servletV        = "1.1.1"
-lazy val cdiV            = "1.1.0"
+lazy val webSocketV      = "2.0.0"
+lazy val reflectionV     = "2.0.0"
+lazy val servletV        = "2.0.0"
+lazy val cdiV            = "2.0.0"
 lazy val scalajsDomV     = "2.8.1"
 lazy val scalajsLibraryV = "1.23.0"
-lazy val mapperV         = "1.1.0"
+lazy val mapperV         = "2.0.0"
 lazy val scalatestV      = "3.2.19"
 
 /** Scala EE UI with its islands and with the two openings. */
-lazy val uiV = "1.4.0"
+lazy val uiV = "2.0.0"
 def ui(modules: String*): Seq[ModuleID] = modules.map(module => "com.anjunar" %% s"scala-ee-ui-$module" % uiV)
 
 // Reflection's api and runtime have to be of one release on every class path (its check F1).

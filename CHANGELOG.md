@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.11.0 (not released)
+## 2.0.0 (2026-12-28)
+
+* Align Remote and its server-side form, CDI and test-kit integrations with Scala EE UI and the Scala EE 2.0 family.
 
 ## 0.10.1 (2026-12-24)
 
