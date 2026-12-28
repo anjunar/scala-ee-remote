@@ -70,13 +70,21 @@ class RemoteCallerSpec extends AsyncFunSuite {
       def addHeader(name: String, value: String): Unit = ()
     }
     new RemoteHandshake().modifyHandshake(config, request, response)
+    assert(!config.userProperties.contains(RemoteCaller.AddressKey))
+    new RemoteHandshake { override protected def address(request: HandshakeRequest): Option[String] = Some("192.0.2.1") }
+      .modifyHandshake(config, request, response)
 
     var asked: Any = null
     val ui         = page()(visit => { asked = visit.caller; div() })
     val here       = new TestSession
     here.userProperties ++= config.userProperties
-    new RemoteEndpoint(ui) {}.message("""{"open":"/"}""", here)
-    until(here.size > 0).map(_ => assert(asked == RemoteCaller(Some(session), Some("ada"))))
+    final class Asked extends RemoteEndpoint(ui) { def from: Option[String] = address(here) }
+    val endpoint   = new Asked
+    endpoint.message("""{"open":"/"}""", here)
+    until(here.size > 0).map { _ =>
+      assert(asked == RemoteCaller(Some(session), Some("ada")))
+      assert(endpoint.from.contains("192.0.2.1"))
+    }
   }
 
   test("a user who signs out ends all pages of the session for good, and no others") {
@@ -132,6 +140,58 @@ class RemoteCallerSpec extends AsyncFunSuite {
       assert(code(ada) == 1008)
       assert(not.session.isOpen)
     }
+  }
+
+  test("nobody has more pages than one may have: who is signed in is counted, and else the address") {
+    val ui                                          = page(RemoteSettings.default.withMaxPagesEach(2))(_ => div())
+    def visitor(from: String)                       = new TestBrowser(ui, who = RemoteCaller(Some(new MemorySession), None), from = Some(from))
+    def member(name: String, from: String)          = new TestBrowser(ui, who = RemoteCaller(Some(new MemorySession), Some(name)), from = Some(from))
+    val visitors                                    = Seq(visitor("192.0.2.1"), visitor("192.0.2.1"))
+    val members                                     = Seq(member("ada", "192.0.2.1"), member("ada", "198.51.100.7"), member("grace", "192.0.2.1"))
+    val unknown                                     = Seq.fill(3)(new TestBrowser(ui))
+    for {
+      _      <- shown(visitors ++ members ++ unknown*)
+      third   = visitor("192.0.2.1")
+      _       = assert(code(third) == 1013 && !third.session.isOpen)
+      _       = assert(code(member("ada", "203.0.113.9")) == 1013)
+      other   = visitor("198.51.100.7")
+      _      <- shown(other)
+      // A page counts until it ends, and not its connection, which may come from somewhere else by now.
+      _       = visitors.head.lose()
+      _       = assert(code(visitor("192.0.2.1")) == 1013)
+      _       = visitors.head.comeBack(from = Some("203.0.113.9"))
+      _       = assert(visitors.head.read().session.isOpen)
+      _       = assert(code(visitor("192.0.2.1")) == 1013)
+      _       = visitors.head.tell("""{"leave":1}""")
+      _      <- until(ui.size == 8)
+      next    = visitor("192.0.2.1")
+      _      <- shown(next)
+    } yield assert(code(visitor("192.0.2.1")) == 1013)
+  }
+
+  test("an application says itself for whom a page counts, and a page that cannot be made counts for nobody") {
+    var isBroken = true
+    val settings = RemoteSettings.default.withMaxPagesEach(1, (caller, _) => Some(caller).filter(_ != "robot"))
+      .withScope((_, _) => if (isBroken) throw new IllegalStateException("no scope") else RemoteScope.none)
+    val ui       = page(settings)(_ => div())
+    intercept[IllegalStateException](new TestBrowser(ui, who = "ada"))
+    isBroken = false
+    val pages    = Seq("ada", "robot", "robot").map(who => new TestBrowser(ui, who = who))
+    shown(pages*).map(_ => assert(code(new TestBrowser(ui, who = "ada")) == 1013 && ui.size == 3))
+  }
+
+  test("an address of IPv6 is that of its network") {
+    val ones = Seq("2001:db8:1:2:3:4:5:6", "2001:0db8:0001:0002::1", "[2001:DB8:1:2::9]", "2001:db8:1:2:ffff::%eth0")
+    assert(ones.map(RemoteSettings.networkOf).distinct == Seq("2001:db8:1:2"))
+    assert(RemoteSettings.networkOf("2001:db8::1") == "2001:db8:0:0")
+    assert(RemoteSettings.networkOf("::ffff:192.0.2.1") == "192.0.2.1")
+    assert(RemoteSettings.networkOf("192.0.2.1") == "192.0.2.1")
+    assert(RemoteSettings.networkOf("192.0.2.1:4711") == "192.0.2.1")
+    assert(RemoteSettings.networkOf("[2001:db8:1:2::9]:4711") == "2001:db8:1:2")
+    assert(RemoteSettings.networkOf("::1") == RemoteSettings.networkOf("0:0:0:0:0:0:0:1"))
+    assert(RemoteSettings.networkOf("::1") != RemoteSettings.networkOf("::2"))
+    // What no address is counts for itself.
+    assert(Seq("unknown", "", "::", "1::2::3", "a:b").map(RemoteSettings.networkOf).distinct.size == 5)
   }
 
   test("the browser hears how often it has to come anew, so that its session lives on") {

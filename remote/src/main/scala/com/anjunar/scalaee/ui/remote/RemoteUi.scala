@@ -47,6 +47,8 @@ final class RemoteVisit private[remote] (val url: String, val session: Session, 
 final class RemoteUi(page: RemoteVisit => AbstractComponent, val settings: RemoteSettings = RemoteSettings.default) {
   private val pages            = new ConcurrentHashMap[String, RemotePage]
   private val shared           = new ConcurrentHashMap[String, RemoteUi.Shared]
+  // How many pages count for somebody (`RemoteSettings.withMaxPagesEach`).
+  private val counts           = new ConcurrentHashMap[Any, Integer]
   private val lock             = new Object
   private val longTexts        = new AtomicLong
   private var sweeping: Subscription | Null = null
@@ -79,21 +81,49 @@ final class RemoteUi(page: RemoteVisit => AbstractComponent, val settings: Remot
     }
   }
 
-  private[remote] def open(url: String, cookies: String, state: String, isShown: Boolean, session: Session, caller: Any, connection: RemoteConnection): Option[RemotePage] =
+  private[remote] def open(
+      url: String,
+      cookies: String,
+      state: String,
+      isShown: Boolean,
+      session: Session,
+      caller: Any,
+      address: Option[String],
+      connection: RemoteConnection
+  ): Option[RemotePage] =
     if (closed || pages.size >= settings.maxPages || RemotePage.isGone(caller)) None
     else {
       caller match {
         case now: RemoteCaller => end { case before: RemoteCaller => before.isReplacedBy(now); case _ => false }
         case _                 => ()
       }
-      val scope  = settings.scope(url, session)
-      val visit  = new RemoteVisit(url, session, caller, scope.environment(settings.environment(url)))
-      val opened = new RemotePage(this, Tokens.next(), visit, scope, cookies, state, isShown, page)
-      pages.put(opened.token, opened)
-      sweepLater()
-      opened.begin(connection)
-      Some(opened)
+      val whose = settings.countedFor(caller, address)
+      Option.when(whose.forall(count)) {
+        val opened =
+          try {
+            val scope = settings.scope(url, session)
+            val visit = new RemoteVisit(url, session, caller, scope.environment(settings.environment(url)))
+            new RemotePage(this, Tokens.next(), visit, scope, cookies, state, isShown, whose, page)
+          } catch { case error: Throwable => whose.foreach(discount); throw error }
+        pages.put(opened.token, opened)
+        sweepLater()
+        opened.begin(connection)
+        opened
+      }
     }
+
+  /** Counts one more page for `whose`, if they may have it. */
+  private def count(whose: Any): Boolean = {
+    var isFine = false
+    counts.compute(whose, { (_, before) =>
+      val now = if (before == null) 0 else before.intValue
+      isFine = now < settings.maxPagesEach
+      if (isFine) now + 1 else before
+    })
+    isFine
+  }
+
+  private def discount(whose: Any): Unit = { val _ = counts.computeIfPresent(whose, (_, before) => if (before.intValue > 1) before.intValue - 1 else null) }
 
   /** The page of that token, connected again: it lives, the caller is the same, and nothing is missing between `seen`, the
     * last message the browser got, and the first that the page still has.
@@ -103,6 +133,7 @@ final class RemoteUi(page: RemoteVisit => AbstractComponent, val settings: Remot
 
   private[remote] def ended(page: RemotePage): Unit = {
     pages.remove(page.token)
+    page.countedFor.foreach(discount)
     val _ = shared.values.removeIf(_.page eq page)
   }
 

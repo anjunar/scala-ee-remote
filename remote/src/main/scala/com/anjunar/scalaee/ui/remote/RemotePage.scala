@@ -47,6 +47,9 @@ private[remote] object RemoteConnection {
   /** The browser has told more than the page takes, and would again: it stays as it is, for the user to copy what is there. */
   val TooLong: CloseCode = CloseCodes.TooBig
 
+  /** The page has failed again and again, and another one of it would, too: the browser shows it as it is, and asks for none. */
+  val Broken: CloseCode = CloseCode(4002)
+
   /** There is no room now, for a page or for its long texts. The browser tries again later. */
   val Full: CloseCode = CloseCodes.TryAgainLater
 }
@@ -66,6 +69,8 @@ private[remote] final class RemotePage(
     cookies: String,
     state: String,
     isKnown: Boolean,
+    /** For whom it counts (`RemoteSettings.withMaxPagesEach`). */
+    val countedFor: Option[Any],
     make: RemoteVisit => AbstractComponent
 ) {
   import RemotePage.*
@@ -88,6 +93,8 @@ private[remote] final class RemotePage(
   private var isInEvent                           = false
   private var isLooking                           = false
   private var keptOpen                            = 0
+  // How often in a row it has failed to say what it remembers, while its user did nothing.
+  private var failures                            = 0
   private val parking                             = ui.settings.parking(caller)
 
   // Messages to the browser, `sent` the number of the last; those it has not confirmed, in order.
@@ -208,7 +215,7 @@ private[remote] final class RemotePage(
     val isMine = dispatcher.turn {
       val isFirst = !isEnded
       if (isFirst) {
-        if (isShown && connection != null) states.foreach(keep)
+        if (isShown && connection != null && code != RemoteConnection.Broken) states.foreach(keep)
         isEnded = true
         ui.ended(this)
         val _ = texts.holds(0)
@@ -295,18 +302,31 @@ private[remote] final class RemotePage(
   /** Anything may have changed in a turn. The browser gets what the next page needs at once, but not more than twice a second. */
   private def keepSoon(states: PageStates): Unit = if (!isLooking) {
     val wait = states.due - System.nanoTime()
-    if (wait <= 0) keep(states)
+    if (wait <= 0) keepOrEnd(states)
     else {
       isLooking = true
       val _ = dispatcher.schedule(wait.nanos) {
         isLooking = false
-        if (!isEnded && connection != null) keep(states)
+        if (!isEnded && connection != null) keepOrEnd(states)
       }
     }
   }
 
-  private def keep(states: PageStates): Unit =
-    environment.run("state of a page")(states.next().foreach(state => connection.nn.send(new JsonText().raw("{\"keep\":").string(state).raw('}').toString)))
+  private def keep(states: PageStates): Unit = {
+    failures += 1
+    environment.run("state of a page") {
+      states.next().foreach(state => connection.nn.send(new JsonText().raw("{\"keep\":").string(state).raw('}').toString))
+      failures = 0
+    }
+  }
+
+  /** An application that shows its user a failure changes the page by that, which is then to be kept again. What fails each time would go
+    * round for good, with nobody there: such a page ends.
+    */
+  private def keepOrEnd(states: PageStates): Unit = {
+    keep(states)
+    if (failures >= MostFailures) end(RemoteConnection.Broken)
+  }
 
   private def send(message: JsonText): Unit = {
     val text = message.toString
@@ -354,6 +374,7 @@ private[remote] final class RemotePage(
         }
         isInEvent = false
         done = message.number
+        if (!Echoes(message.kind)) failures = 0
         flush()
       }
     }
@@ -396,6 +417,12 @@ private[remote] object RemotePage {
 
   /** How many messages may be on their way to a browser. */
   private val MostUnseen = 8
+
+  /** After how many failures in a row a page ends: some five seconds, or more where it takes long to fail. */
+  private val MostFailures = 10
+
+  /** What a browser tells also of what the page has done itself, and not its user. */
+  private val Echoes = Set("#", "scroll", "focus", "blur", "focusin", "focusout")
 
   /** A browser says something every 20 seconds, and one whose page is in the background every minute at least. */
   private val MostSilence = 150.seconds

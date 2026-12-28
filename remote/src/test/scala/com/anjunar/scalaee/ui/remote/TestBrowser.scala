@@ -10,8 +10,9 @@ import scala.collection.mutable
 import scala.concurrent.duration.DurationInt
 import scala.concurrent.{ExecutionContext, Future, Promise}
 
-final class TestEndpoint(ui: RemoteUi, who: Any) extends RemoteEndpoint(ui) {
-  override protected def caller(session: Session): Any = who
+final class TestEndpoint(ui: RemoteUi, who: Any, from: Option[String] = None) extends RemoteEndpoint(ui) {
+  override protected def caller(session: Session): Any             = who
+  override protected def address(session: Session): Option[String] = from
 }
 
 /** A connection in memory. What the page sends waits in `inbox` until the browser reads it. */
@@ -42,10 +43,10 @@ final class TestSession extends Session {
 object TestSession { private val numbers = new AtomicInteger }
 
 /** The browser's program as far as the protocol goes, over a [[Mirror]] instead of a document. */
-final class TestBrowser(ui: RemoteUi, val url: String = "/", who: Any = None, cookies: String = "", state: String = "", token0: String = "") {
+final class TestBrowser(ui: RemoteUi, val url: String = "/", who: Any = None, cookies: String = "", state: String = "", token0: String = "", from: Option[String] = None) {
   val mirror                                     = new Mirror
   var session                                    = new TestSession
-  var endpoint                                   = new TestEndpoint(ui, who)
+  var endpoint                                   = new TestEndpoint(ui, who, from)
   var token                                      = ""
   var got                                        = 0
   var said                                       = 0
@@ -128,9 +129,9 @@ final class TestBrowser(ui: RemoteUi, val url: String = "/", who: Any = None, co
     endpoint.closed()
   }
 
-  def comeBack(as: Any = who): Unit = {
+  def comeBack(as: Any = who, from: Option[String] = from): Unit = {
     session = new TestSession
-    endpoint = new TestEndpoint(ui, as)
+    endpoint = new TestEndpoint(ui, as, from)
     tell(s"""{"open":"$url","token":"$token","last":$got}""")
   }
 }
@@ -138,7 +139,9 @@ final class TestBrowser(ui: RemoteUi, val url: String = "/", who: Any = None, co
 object TestBrowser {
 
   /** Waits until `condition` is true, for three seconds at most. */
-  def until(condition: => Boolean)(using ExecutionContext): Future[Unit] = {
+  def until(condition: => Boolean)(using ExecutionContext): Future[Unit] = untilWithin(3)(condition)
+
+  def untilWithin(seconds: Int)(condition: => Boolean)(using ExecutionContext): Future[Unit] = {
     val result = Promise[Unit]()
     def look(left: Int): Unit =
       try
@@ -146,7 +149,7 @@ object TestBrowser {
         else if (left == 0) result.failure(new IllegalStateException("it did not come"))
         else { val _ = Engine.after(5.millis)(look(left - 1)) }
       catch { case error: Throwable => result.failure(error) }
-    look(600)
+    look(seconds * 200)
     result.future
   }
 }
