@@ -1,8 +1,14 @@
 # Changelog
 
-## 0.12.0 (not released)
+## 2.0.1 (2026-12-28)
 
-## 0.11.0 (2026-12-27)
+* Incorporate the per-user page limits, island wake-up behavior, recovery backoff and page-anchor test-kit fixes from the parallel 0.11.0 release, with Scala EE UI 2.0.1.
+
+## 2.0.0 (2026-12-28)
+
+* Align Remote and its server-side form, CDI and test-kit integrations with Scala EE UI and the Scala EE 2.0 family.
+
+## 0.11.0 (2026-12-26)
 
 * **A limit for the pages of one user or address**: `RemoteSettings.withMaxPagesEach(20)`. A page counts for the user who is signed in, and else for the
   address that its browser has come from, of IPv6 for the first 64 bits; a function of the application's says it otherwise. The address is what
