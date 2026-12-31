@@ -225,6 +225,30 @@ class RemotePageSpec extends AsyncFunSuite {
     }
   }
 
+  test("a select takes what one of its options says") {
+    var chosen = Seq.empty[Any]
+    def tag(name: String)(body: ElementComponent ?=> Unit)(using AbstractComponent): Unit =
+      DslLayer.child(new ElementComponent { val tagName = name; override def compose(): Unit = DslLayer.render(this)(body(using this)) }) {}: Unit
+    val browser = new TestBrowser(page { _ =>
+      tag("select") {
+        tag("option") { setAttribute("value", "a"); text("One") {} }
+        tag("option")(text(" Two  words ") {})
+        tag("option") { setAttribute("value", "c"); setAttribute("disabled", "") }
+        tag("optgroup") {
+          setAttribute("disabled", "")
+          tag("option")(setAttribute("value", "d"))
+        }
+        on("change")(_ => chosen :+= property[Any]("value").getOrElse("none"))
+      }
+    })
+    for {
+      _      <- shown(browser)
+      select  = browser.mirror.find("select").head
+      _       = Seq("z", "", "c", "d", "a", "One", "Two words", "nothing").foreach(browser.enter(select, _, "change"))
+      _       = browser.read()
+    } yield assert(chosen == Seq("none", "none", "none", "none", "a", "a", "Two words", "Two words"))
+  }
+
   test("a message that is none ends the connection") {
     Seq("nonsense", "[1]", """{"what":1}""", """{"open":"/"}""").map { text =>
       val browser = new TestBrowser(page(_ => div()))
@@ -487,6 +511,19 @@ class RemotePageSpec extends AsyncFunSuite {
   }
 
   // -------------------------------------------------------------------------------------------------------- limits
+
+  test("a page takes so many events, and ends with the one after them") {
+    val count   = Property(0)
+    val ui      = page(counter(count), RemoteSettings.default.withMostEvents(1))
+    val browser = new TestBrowser(ui)
+    for {
+      _   <- shown(browser)
+      add  = browser.mirror.find("button").head
+      _    = (1 to 10).foreach(_ => browser.click(add))
+      _    = assert(browser.session.isOpen && count.get == 10)
+      _    = (1 to 10).foreach(_ => browser.click(add))
+    } yield assert(browser.session.closed.map(_.code.code).contains(1013) && count.get < 20 && ui.size == 0)
+  }
 
   test("no more pages live than the settings allow, and none after the end") {
     val ui     = page(visit => counter(Property(0))(visit), RemoteSettings.default.withMaxPages(1))

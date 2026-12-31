@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+* **A `select` takes what one of its options says**, and nothing else, as a browser does: `value` of the option, or its text where it has none. A disabled
+  option is none.
+* **A disabled `fileUpload` takes no file**: it is a problem, `NotAccepted`, as one of another kind.
+* **A limit for the events of a page**: `RemoteSettings.withMostEvents(300)`, which is the default, a second, and ten times as many at once. The page of a
+  browser that says more ends with 1013, and it comes back later.
+* The documentation says what a page has to expect of hidden elements, and of the name and the type of a file.
+
 ## 2.0.1 (2026-12-28)
 
 * Incorporate the per-user page limits, island wake-up behavior, recovery backoff and page-anchor test-kit fixes from the parallel 0.11.0 release, with Scala EE UI 2.0.1.

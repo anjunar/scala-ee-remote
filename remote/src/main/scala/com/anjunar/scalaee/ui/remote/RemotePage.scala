@@ -105,6 +105,10 @@ private[remote] final class RemotePage(
   private var done = 0
   private var told = 0
 
+  // How many events more it takes now, and when that was reckoned.
+  private var patience = MostAtOnce * ui.settings.mostEvents.toDouble
+  private var reckoned = System.nanoTime()
+
   @volatile private var heard = System.nanoTime()
 
   /** Whether a request of this session may ask for something of the page's: a page without a session has nothing but the secrecy of
@@ -361,7 +365,7 @@ private[remote] final class RemotePage(
       // What was done before the connection broke is told again, as the browser cannot know.
       val isNext = isShown && !isEnded && message.number == done + 1
       if (isNext && !(message.values.forall(tree.typed(_, _)) && tree.toldAtLength <= ui.settings.longestText)) end(RemoteConnection.TooLong)
-      else if (isNext && !texts.holds(tree.toldAtLength)) end(RemoteConnection.Full)
+      else if (isNext && (!texts.holds(tree.toldAtLength) || isTooFast)) end(RemoteConnection.Full)
       else if (isNext) {
         isInEvent = true
         // One batch for all that the browser has looked at.
@@ -378,6 +382,15 @@ private[remote] final class RemotePage(
         flush()
       }
     }
+
+  /** Counts one more event. */
+  private def isTooFast: Boolean = {
+    val now  = System.nanoTime()
+    val most = ui.settings.mostEvents.toDouble
+    patience = math.min(MostAtOnce * most, patience + (now - reckoned) * most / 1e9) - 1
+    reckoned = now
+    patience < 0
+  }
 
   /** The listeners of the element and of those around it, from the inside out, and then those at the window, as in the
     * browser's document.
@@ -417,6 +430,9 @@ private[remote] object RemotePage {
 
   /** How many messages may be on their way to a browser. */
   private val MostUnseen = 8
+
+  /** For how many seconds of [[RemoteSettings.mostEvents]] a page takes events at once. */
+  private val MostAtOnce = 10
 
   /** After how many failures in a row a page ends: some five seconds, or more where it takes long to fail. */
   private val MostFailures = 10
