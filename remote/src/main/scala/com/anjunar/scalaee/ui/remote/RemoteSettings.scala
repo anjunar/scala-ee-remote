@@ -37,7 +37,9 @@ final class RemoteSettings private (
     /** How many pages may live at once of those that count for the same one, by [[countedFor]]. */
     val maxPagesEach: Int,
     /** For whom a page counts, by its caller and the address that its browser has come from, if that is known; `None` for nobody. */
-    val countedFor: (Any, Option[String]) => Option[Any]
+    val countedFor: (Any, Option[String]) => Option[Any],
+    /** How many events a second a page takes from its browser, and ten times as many at once. */
+    val mostEvents: Int
 ) {
   def withKeepFor(value: FiniteDuration): RemoteSettings = copy(keepFor = value)
   def withMaxPages(value: Int): RemoteSettings           = copy(maxPages = value)
@@ -57,6 +59,14 @@ final class RemoteSettings private (
   def withLoadFor(value: FiniteDuration): RemoteSettings = copy(loadFor = value)
   def withLongestText(characters: Int): RemoteSettings   = copy(longestText = characters)
   def withMostText(characters: Long): RemoteSettings     = copy(mostText = characters)
+
+  /** A page takes no more than `perSecond` events of its browser, and ten times as many at once. One that is told more ends, and its browser comes
+    * back later with what was entered. The browser's program sends what comes in runs, such as a pointer's moves, only as fast as it is answered.
+    */
+  def withMostEvents(perSecond: Int): RemoteSettings = {
+    require(perSecond > 0, "Nobody could do anything.")
+    copy(mostEvents = perSecond)
+  }
 
   /** `whose` answers how long the pages of a caller go on that nobody uses: `_ => RemoteParking.never`, or something else for some. */
   def withParking(whose: Any => RemoteParking): RemoteSettings = copy(parking = whose)
@@ -85,20 +95,21 @@ final class RemoteSettings private (
       mostText: Long = mostText,
       parking: Any => RemoteParking = parking,
       maxPagesEach: Int = maxPagesEach,
-      countedFor: (Any, Option[String]) => Option[Any] = countedFor
+      countedFor: (Any, Option[String]) => Option[Any] = countedFor,
+      mostEvents: Int = mostEvents
   ): RemoteSettings =
-    new RemoteSettings(keepFor, maxPages, loadFor, environment, scope, files, states, longestText, mostText, parking, maxPagesEach, countedFor)
+    new RemoteSettings(keepFor, maxPages, loadFor, environment, scope, files, states, longestText, mostText, parking, maxPagesEach, countedFor, mostEvents)
 }
 
 object RemoteSettings {
 
   /** Kept for 30 seconds, 10,000 pages at once and as many of them for anybody, 5 seconds to load, 4 million characters for a page and 64
-    * million for all, parked by its caller.
+    * million for all, parked by its caller, 300 events a second.
     */
   val default: RemoteSettings =
     new RemoteSettings(
       30.seconds, 10_000, 5.seconds, _ => UiServer.environment(), (_, _) => RemoteScope.none, "", None, 4 * 1024 * 1024, 64L * 1024 * 1024, RemoteParking.byCaller,
-      Int.MaxValue, (_, _) => None
+      Int.MaxValue, (_, _) => None, 300
     )
 
   /** A page counts for the user who is signed in, and else for the address that it is asked from. Of one of IPv6 that is the network, its

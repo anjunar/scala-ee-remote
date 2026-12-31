@@ -151,15 +151,38 @@ private[remote] final class RemoteElement(name: String, tree: RemoteTree) extend
       value match {
         case text: String =>
           textAreaContent match {
-            case Some(content: Content) => content.typed(text)
-            case _                      =>
-              values("value") = text
-              if (tagName.equalsIgnoreCase("select")) values("selectedIndex") = options.indexWhere(_.property[Any]("value").contains(text))
+            case Some(content: Content)                  => content.typed(text)
+            case _ if tagName.equalsIgnoreCase("select") => choose(text)
+            case _                                       => values("value") = text
           }
         case truth: Boolean if tagName.equalsIgnoreCase("input") => values("checked") = truth
         case _                                                   => ()
       }
     }
+
+  /** A browser has one of the options. Another one is not from our client, or of options that were there before. */
+  private def choose(value: String): Unit = {
+    val chosen = options.indexWhere(option => option.optionValue == value && !option.isDisabledOption)
+    if (chosen >= 0) {
+      values("value") = value
+      values("selectedIndex") = chosen
+    }
+  }
+
+  /** As a browser has it: without a value of its own it is what the option says. */
+  private def optionValue: String =
+    property[Any]("value").fold(texts.mkString.trim.replaceAll("\\s+", " "))(_.toString)
+
+  private def texts: Iterator[String] = childNodes.iterator.flatMap {
+    case inner: RemoteElement => inner.texts
+    case text: RemoteText     => Iterator(text.getText)
+    case _                    => Iterator.empty
+  }
+
+  private def isDisabledOption: Boolean = {
+    def isOff(element: RemoteElement): Boolean = element.property[Any]("disabled").contains(true)
+    isOff(this) || parentElement.exists { case above: RemoteElement => above.tagName.equalsIgnoreCase("optgroup") && isOff(above); case _ => false }
+  }
 
   private def options: Vector[RemoteElement] = childNodes.iterator.collect { case inner: RemoteElement =>
     if (inner.tagName.equalsIgnoreCase("option")) Vector(inner) else inner.options

@@ -47,8 +47,8 @@ final class FileUpload private[remote] (received: UploadedFile => Unit) extends 
   /** Why the last file has not come, until the next one begins. */
   def problem: ReadOnlyProperty[Option[UploadProblem]] = last
 
-  /** The kinds of files it takes, as the attribute `accept` has them: `.csv`, `application/pdf`, `image/<any>`. It says nothing
-    * about what is in a file.
+  /** The kinds of files it takes, as the attribute `accept` has them: `.csv`, `application/pdf`, `image/<any>`. It goes by the name and the type
+    * that the browser says, and tells nothing about what is in a file: whoever reads it finds out.
     */
   def accept(kinds: String*): Unit = {
     this.kinds = kinds
@@ -101,7 +101,7 @@ final class FileUpload private[remote] (received: UploadedFile => Unit) extends 
     else
       try
         if (size > most) refuse(UploadProblem.TooLarge(name, most), HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE)
-        else if (!isWanted(name, kind)) refuse(UploadProblem.NotAccepted(name), HttpServletResponse.SC_UNSUPPORTED_MEDIA_TYPE)
+        else if (!isWanted(name, kind) || isOff) refuse(UploadProblem.NotAccepted(name), HttpServletResponse.SC_UNSUPPORTED_MEDIA_TYPE)
         else {
           val path = Files.createTempFile("scala-ee-remote-", ".upload")
           if (isWhole(request.inputStream, path, size, got => inTurn { last.set(None); current.set(Some(UploadProgress(name, got, size))) })) {
@@ -114,6 +114,11 @@ final class FileUpload private[remote] (received: UploadedFile => Unit) extends 
           }
         }
       finally isBusy.set(false)
+  }
+
+  /** The browser lets nobody choose a file then. */
+  private def isOff: Boolean = here.nn.dispatcher.turn {
+    !isDisposed && (host match { case element: RemoteElement => element.isDisabled; case _ => false })
   }
 
   private def isWanted(name: String, contentType: String): Boolean = {
@@ -191,7 +196,7 @@ enum UploadProblem {
   /** The file has more bytes than `most`. */
   case TooLarge(name: String, most: Long)
 
-  /** The file is of none of the kinds that the field takes. */
+  /** The file is of none of the kinds that the field takes, or the field is disabled. */
   case NotAccepted(name: String)
 
   /** Not all of the file has reached the server. */

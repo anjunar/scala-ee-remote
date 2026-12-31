@@ -8,6 +8,7 @@ import com.anjunar.scalaee.ui.dsl.DslLayer
 import com.anjunar.scalaee.ui.html.Button.button
 import com.anjunar.scalaee.ui.html.Div.div
 import com.anjunar.scalaee.ui.html.EventDsl.onClick
+import com.anjunar.scalaee.ui.html.PropertyDsl.setProperty
 import com.anjunar.scalaee.ui.html.TextComponent.text
 import com.anjunar.scalaee.ui.remote.FileUpload.{accept, fileUpload, maxSize}
 import com.anjunar.scalaee.ui.ssr.UiServer
@@ -137,6 +138,18 @@ class RemoteFilesSpec extends AsyncFunSuite {
       _  = assert(send(ui, browser, "f", 1, "image/png")(bytes("f")) == 204)
       _ <- until(files == 1)
     } yield assert(problem.isEmpty && upload.nn.progress.get.isEmpty)
+  }
+
+  test("a field that is disabled takes no file") {
+    var files                     = 0
+    var upload: FileUpload | Null = null
+    val ui                        = page() { upload = fileUpload(_ => files += 1) { setProperty("disabled", true) } }
+    val browser                   = new TestBrowser(ui)
+    for {
+      _ <- until(browser.read().trees > 0)
+      _  = assert(send(ui, browser, "a.txt", 1)(bytes("a")) == 415)
+      _ <- until(upload.nn.problem.get.contains(UploadProblem.NotAccepted("a.txt")))
+    } yield assert(files == 0)
   }
 
   test("a file that is there after its page is deleted, and another one waits for the first") {
