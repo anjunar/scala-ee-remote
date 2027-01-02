@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.0 (unreleased)
+
+* **A start-up log**: a `RemoteUi` tells the `System.Logger` `com.anjunar.scalaee.ui.remote` its limits when it is made, and how many pages end when it
+  closes. The level of `com.anjunar.scalaee` sets that of the whole family.
+
 ## 2.1.0 (2027-01-02)
 
 * **SVG on a page**: the browser's program makes an `svg` and what is in it as SVG, and HTML again below a `foreignObject`. It made HTML elements of those

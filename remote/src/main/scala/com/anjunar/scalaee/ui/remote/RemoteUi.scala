@@ -54,6 +54,12 @@ final class RemoteUi(page: RemoteVisit => AbstractComponent, val settings: Remot
   private var sweeping: Subscription | Null = null
   @volatile private var closed = false
 
+  StartupLog.info(
+    s"pages live on this server: at most ${settings.maxPages}, ${if (settings.maxPagesEach == Int.MaxValue) "as many for each caller" else s"${settings.maxPagesEach} for each caller"}, " +
+      s"kept for ${settings.keepFor} without their browser, at most ${settings.mostEvents} events a second each, " +
+      (if (settings.files.isEmpty) "without files" else s"files below ${settings.files}")
+  )
+
   /** How many pages live, with and without a browser. */
   def size: Int = pages.size
 
@@ -73,6 +79,7 @@ final class RemoteUi(page: RemoteVisit => AbstractComponent, val settings: Remot
 
   /** Ends every page; none begins any more. For the stop of the server, before it closes its connections. */
   def close(): Unit = {
+    if (!closed) StartupLog.info(s"$size pages end, and none begins any more")
     closed = true
     pages.values.asScala.toVector.foreach(_.end())
     lock.synchronized {
