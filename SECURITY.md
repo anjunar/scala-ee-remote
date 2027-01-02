@@ -20,9 +20,10 @@ project has one maintainer, so an answer can take some days.
 
 | Version | Security fixes |
 |---|---|
-| `master` (2.2.0-SNAPSHOT) | yes, first of all |
-| 2.1.x | yes |
-| 2.0.x | please move to 2.1 |
+| `master` (2.3.0-SNAPSHOT) | yes, first of all |
+| 2.2.x | yes |
+| 2.1.x | please move to 2.2 |
+| 2.0.x | please move to 2.2 |
 | 0.11.x | yes |
 | 0.10.x | yes |
 | 0.9.x | yes |
