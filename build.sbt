@@ -65,7 +65,7 @@ lazy val mapperV         = "2.0.0"
 lazy val scalatestV      = "3.2.19"
 
 /** Scala EE UI with its islands, what it says of them, and with the two openings. */
-lazy val uiV = "2.0.1"
+lazy val uiV = "2.1.0-SNAPSHOT"
 def ui(modules: String*): Seq[ModuleID] = modules.map(module => "com.anjunar" %% s"scala-ee-ui-$module" % uiV)
 
 // Reflection's api and runtime have to be of one release on every class path (its check F1).
@@ -180,7 +180,7 @@ lazy val sample = project
     notPublished,
     reflectionScope := ReflectionScope.Annotated,
     cdiApplication  := true,
-    libraryDependencies ++= ui("browser-router", "browser-forms", "browser-controls") ++ Seq(
+    libraryDependencies ++= ui("browser-router", "browser-forms", "browser-controls", "browser-charts") ++ Seq(
       "com.anjunar"   %% "scala-ee-websocket"           % webSocketV,
       "com.anjunar"   %% "scala-ee-cdi-runtime"         % cdiV,
       "com.anjunar"   %% "scala-ee-validation-property" % cdiV,
@@ -208,7 +208,7 @@ lazy val browserTests = project
     name            := "scala-ee-remote-browser-tests",
     notPublished,
     reflectionScope := ReflectionScope.Annotated,
-    libraryDependencies ++= ui("browser-router", "browser-forms"),
+    libraryDependencies ++= ui("browser-router", "browser-forms", "browser-charts"),
     scalaJSLinkerConfig ~= (_.withModuleKind(ModuleKind.ESModule)),
     Compile / fastLinkJS / scalaJSLinkerOutputDirectory := (ThisBuild / baseDirectory).value / "target" / "browser-tests"
   )

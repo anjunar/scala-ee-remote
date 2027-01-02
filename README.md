@@ -179,15 +179,33 @@ text(upload.progress.map(_.fold("")(file => s"${file.name}: ${file.received * 10
 `upload.problem` says why a file has not come. A file may have 10 MB if `maxSize` says nothing else, and no more than the deployment's
 `maxEntitySize` lets through.
 
+## Charts
+
+A chart of lines and bars needs no island. `scala-ee-ui-browser-charts` has it as a component, which follows its data on the server, and the browser is
+told what has changed of it:
+
+```scala
+own(book.onSale(() => later(sales.setAll(book.all))(using this)))
+
+cartesianChart(sales) {
+  caption = "Revenue by month"
+  xAxis(_.month) {}
+  barSeries("Revenue", _.revenue) {}
+}
+```
+
+A page has to have the chart's style sheet, `Chart.css`. The tooltips and the layout are in it, so the pointer over a chart and a window that changes its size
+send nothing. `onPick` hears of a click. The sample has such a page at `/sales`.
+
 ## What runs in the browser
 
-An editor, a map, a chart is an island: an element that a program in the browser fills. The page gives it properties and hears its
+An editor, a map, a drawing that follows the hand is an island: an element that a program in the browser fills. The page gives it properties and hears its
 events, and one with a `value` is a field of a form:
 
 ```scala
-island("sales-chart", HeadEntry.module("/charts.js")) {
-  give("points", points.map(_.asJson))
-  on("picked")(event => month.set(event.detail))
+island("sales-map", HeadEntry.module("/maps.js")) {
+  give("places", places.map(_.asJson))
+  on("picked")(event => region.set(event.detail))
 }
 islandInput("office-stars", HeadEntry.module("/office-stars.js"))(_.stars) {}
 ```

@@ -3,6 +3,9 @@ package com.anjunar.scalaee.ui.browsertests
 import com.anjunar.scalaee.property.{ListProperty, Property, Subscription}
 import com.anjunar.scalaee.reflection.annotation.reflect
 import com.anjunar.scalaee.ui.browser.{EventRule, IslandElement, Keys}
+import com.anjunar.scalaee.ui.chart.CartesianChart.*
+import com.anjunar.scalaee.ui.chart.ChartAxis.*
+import com.anjunar.scalaee.ui.chart.ChartSeries.*
 import com.anjunar.scalaee.ui.component.{AbstractComponent, UiEnvironment}
 import com.anjunar.scalaee.ui.dsl.DslLayer
 import com.anjunar.scalaee.ui.dsl.DslLayer.render
@@ -69,11 +72,15 @@ trait RemotePages {
   def shelf: Page
   @At("/folds")
   def folds: Page
+  @At("/chart")
+  def chart: Page
 }
 
 object RemotePages extends PageContract[RemotePages] {
   val config: RouterConfig = RouterConfig(basePath = "/remote")
 }
+
+final case class Sale(month: String, revenue: Double, plan: Double)
 
 /** What the pages of all browsers share, as a database would be. */
 final class RemoteWorld {
@@ -89,6 +96,8 @@ final class RemoteDocument(url: String, environment: UiEnvironment, world: Remot
   val rows: ListProperty[String] = ListProperty("a", "b", "c")
   val count: Property[Int]       = Property(0)
   var note: IslandInput          = null
+  val sales: ListProperty[Sale]  = ListProperty(Seq("Jan", "Feb", "Mar", "Apr").zipWithIndex.map((month, at) => Sale(month, 80 + at * 20, 90 + at * 15))*)
+  val showsPlan: Property[Boolean] = Property(true)
 
   private final class Tag(val tagName: String, content: Tag ?=> Unit) extends ElementComponent {
     override def compose(): Unit = render(this)(content(using this))
@@ -226,6 +235,16 @@ final class RemoteDocument(url: String, environment: UiEnvironment, world: Remot
       Island.island("heard-box") { id = "heard"; on("told")(_ => world.sent += "told") }
       press("beside")(world.sent += "beside")
     })
+
+    def chart: Page = Future.successful(section {
+      cartesianChart(sales) {
+        caption = "Revenue and plan by month"
+        xAxis(_.month) {}
+        barSeries("Revenue", _.revenue) {}
+        lineSeries("Plan", _.plan) { seriesVisible = showsPlan }
+        onPick(slot => world.sent += s"picked ${slot.item.month}")
+      }
+    })
   }
 
   private object Shelf {
@@ -352,6 +371,14 @@ object RemoteFixtures {
   @JSExport def pagesAlive(): Int         = bench.pages
   @JSExport def sent(): js.Array[String]  = world.sent.toJSArray
   @JSExport def keys(): js.Array[String]  = world.keys.toJSArray
+
+  /** The chart's rows, on the server. */
+  @JSExport def sell(index: Int, revenue: Double): Unit = {
+    val sales = pages.last.sales
+    sales.update(index, sales(index).copy(revenue = revenue))
+  }
+  @JSExport def addMonth(month: String, revenue: Double, plan: Double): Unit = pages.last.sales.add(Sale(month, revenue, plan))
+  @JSExport def showPlan(shown: Boolean): Unit                               = pages.last.showsPlan.set(shown)
 
   @JSExport def told(from: Int): js.Array[String]  = bench.told.jsSlice(from)
   @JSExport def heard(from: Int): js.Array[String] = bench.heard.jsSlice(from)

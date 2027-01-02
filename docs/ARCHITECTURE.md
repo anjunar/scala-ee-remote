@@ -114,6 +114,8 @@ A listener that wants it otherwise says so: `throttle(50.millis)` for a field wh
 | Canvas, clipboard, WebAuthn, anything on `dom.*` | An island (16.13) |
 | A plain file input: the page hears that one was chosen, not its content | `fileUpload` (16.11) |
 
+**Where an element is says what it is.** The program makes an `svg` and everything in it in SVG's namespace, and HTML again below a `foreignObject`, as the parser does with the document's markup (ADR-RE3). So the protocol names elements and nothing else, and a page's first answer, which the parser has read, and what comes later are the same nodes.
+
 **What it is at** stands at the document's root, `data-ui-remote`, for the application's style sheet: `connecting`, `connected`, `lost` while there is no connection, `parked` and `busy` (16.14), `over` (16.12, 16.13).
 
 ### 16.5 Address, Back and Forward
@@ -157,7 +159,10 @@ Measured on 2026-12-23, on JDK 25, with 200 pages over real WebSocket connection
 | The sample's first page: signed in, CDI, a list, a form's field | 100 KiB |
 | A form with four fields in a document with a router, without its connection | 47 KiB |
 | One row of a list, text alone | 0.7 KiB |
+| A chart with 12 rows, a series of bars and one of lines | 56 KiB |
 | Parked (16.14) | nothing |
+
+The chart was measured on 2027-01-02, with Scala EE UI 2.1: the difference between a page with it and one without, both with a connection that has no socket. A place on its x axis with a bar and a tooltip is 2.2 KiB of it.
 
 A connection is 50 KiB of it, most of that the buffers of Scala EE HTTP. Two fifths of the table are the properties of its cells and what binds them, which are the same in every page of the browser's own. So 1,000 tables that are used at the same moment are a gigabyte, and `maxPages` is to be chosen by the heap. Long lists belong into one of the virtual ones (16.8), whose rows are three screens however long they are.
 
@@ -239,7 +244,7 @@ Never in it: a password, a code, a card's data, and any field with `Control.secr
 
 ### 16.13 Islands and long texts
 
-An editor, a map, a chart: what draws at the speed of the hand runs in the browser, as a program of the application's or of a library. The page has an element for it, `island(…)` or, as a field of a form, `islandInput(…)`, and gives it properties and hears its events. That is Scala EE UI's own word for it (its 16.8), and a page says the same here as in the browser.
+An editor, a map, a drawing one moves about in: what draws at the speed of the hand runs in the browser, as a program of the application's or of a library. The page has an element for it, `island(…)` or, as a field of a form, `islandInput(…)`, and gives it properties and hears its events. That is Scala EE UI's own word for it (its 16.8), and a page says the same here as in the browser.
 
 **For Remote an island is a field by its name with a hyphen.** It has a `value` if it wants to, and `disabled` and `readOnly` are looked at again on the server. What is in it is its program's: no node of it is counted, and a page that takes over a document leaves it alone. Its code is in the head as long as an island is there, `HeadEntry.module(address)`, and the application serves it like the program of Remote itself.
 
@@ -319,12 +324,15 @@ JavaFX, Android and iOS as a remote client. The protocol knows elements and attr
 
 **ADR-RE2 — A page asks whether its session still is.** Decision: 16.9. The page reads the session after every event and with every sweep, and closes its connection for good when that is over; a session that has to live on is asked for by a new handshake. Reasons: whatever ends a session, a handler, a servlet, the time or another library, is seen the same way, and nothing has to be registered with the deployment; the handshake is the one place where the application's own security decides, also of who stays. Rejected: a session listener with a register of pages by session, which every application would have to install and which knows nothing of a user who changes; a request of the program's own to keep the session alive, which needs a servlet beside the endpoint; tickets of the document's that the connection redeems. Cost: another window follows within two seconds instead of at once, unless the container closes its connection, as Scala EE WebSocket does for a signed-in user.
 
+**ADR-RE3 — The namespace of an element follows from its parent.** Decision, 2027-01-02: 16.4. The program makes `svg` in SVG's namespace, everything in such an element too, and HTML below a `foreignObject`. Scala EE UI decides it otherwise for the DOM, where the component says it (its ADR-UI23). Reasons: the parser goes by the same rule, so a page that is taken over and one that is made are equal; the protocol keeps its form, so a program and a server of the same protocol still understand each other; the nodes on the server know their name and need not know more. Rejected: a mark in the message, which each of a chart's hundred elements would carry; a list of SVG's names in the program, in which `a`, `title`, `style` and `script` are both. Cost: 74 bytes of the program, with gzip. MathML is not in it, and would be one rule more.
+
 ## Evidence
 
 | | What | Where |
 |---|---|---|
 | E-UI23 | 44 tests on the JVM and on Node.js, Tier 1 on the third backend, 20 tests in Chrome with losses of the connection and a restart; an application as one JVM project; what a page costs | [evidence/E-UI23-remote.md](evidence/E-UI23-remote.md) |
 | E-UI24 | The virtual lists: 9 tests on the JVM and on Node.js, the same 19 tests in Chrome for a list in the page and for one on a server, 7 more over a slow, a broken and a restarted connection; a table over 100,000 rows of a database | [evidence/E-UI24-remote-lists.md](evidence/E-UI24-remote-lists.md) |
+| E-UI31 | A chart on a page: what a change of it sends, and what it holds | Scala EE UI, [docs/evidence/E-UI31-charts.md](https://github.com/anjunar/scala-ee-ui/blob/master/docs/evidence/E-UI31-charts.md) |
 
-Both were written in Scala EE UI's repository, on the seam as it was then, and name its commands. Here they are `sbt "remote/testFull; remoteJS/testFull;
+The first two were written in Scala EE UI's repository, on the seam as it was then, and name its commands. Here they are `sbt "remote/testFull; remoteJS/testFull;
 browserTests/fastLinkJS"`, then `npx playwright test` in `npm/browser-tests`.
