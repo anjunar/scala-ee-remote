@@ -149,6 +149,9 @@ onClick { _ =>
 
 It runs in the page's next turn, outside a batch, after the browser has been told what the handler did. The page's own events wait for it, no other page does: turns are virtual threads. A route's loader is a `Future`, which reads on a thread pool of the application's. A `Property` belongs to one page. What several pages show together each reads for itself, and a live query of the ORM (`database.live`) brings the news to each, through `later` too.
 
+Since 2.2 a `RemoteUi` says its limits when it is made and how many pages end when it closes, to the `System.Logger` `com.anjunar.scalaee.ui.remote` with the level INFO.
+One setting for `com.anjunar.scalaee` governs the whole family.
+
 ### 16.7 What it costs
 
 Measured on 2026-12-23, on JDK 25, with 200 pages over real WebSocket connections, as what the heap holds after a full collection:
