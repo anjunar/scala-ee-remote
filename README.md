@@ -24,10 +24,10 @@ it: an application of theirs does not run with this one unchanged, and what this
 
 ```scala
 libraryDependencies ++= Seq(
-  "com.anjunar" %% "scala-ee-remote"         % "2.1.0",
-  "com.anjunar" %% "scala-ee-remote-cdi"     % "2.1.0",        // the contexts of CDI in a page
-  "com.anjunar" %% "scala-ee-remote-forms"   % "2.1.0",        // forms over models outlive a restart
-  "com.anjunar" %% "scala-ee-remote-testkit" % "2.1.0" % Test, // a page in a test
+  "com.anjunar" %% "scala-ee-remote"         % "2.2.0",
+  "com.anjunar" %% "scala-ee-remote-cdi"     % "2.2.0",        // the contexts of CDI in a page
+  "com.anjunar" %% "scala-ee-remote-forms"   % "2.2.0",        // forms over models outlive a restart
+  "com.anjunar" %% "scala-ee-remote-testkit" % "2.2.0" % Test, // a page in a test
   "com.anjunar" %% "scala-ee-websocket"      % "2.0.0"          // the server
 )
 ```

@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.2.0 (unreleased)
+## 2.2.0 (2027-01-02)
 
 * **A start-up log**: a `RemoteUi` tells the `System.Logger` `com.anjunar.scalaee.ui.remote` its limits when it is made, and how many pages end when it
   closes. The level of `com.anjunar.scalaee` sets that of the whole family.
