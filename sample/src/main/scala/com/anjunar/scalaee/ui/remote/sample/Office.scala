@@ -4,6 +4,9 @@ import com.anjunar.scalaee.property.ListProperty
 import com.anjunar.scalaee.servlet.http.{HttpServletRequest, HttpSession}
 import com.anjunar.scalaee.ui.browser.EventRule
 import com.anjunar.scalaee.ui.cdi.inject
+import com.anjunar.scalaee.ui.chart.CartesianChart.*
+import com.anjunar.scalaee.ui.chart.ChartAxis.*
+import com.anjunar.scalaee.ui.chart.ChartSeries.*
 import com.anjunar.scalaee.ui.component.{AbstractComponent, UiEnvironment}
 import com.anjunar.scalaee.ui.control.data.ListDataSource
 import com.anjunar.scalaee.ui.control.table.TableColumn.{cell, column}
@@ -46,6 +49,8 @@ trait OfficePages {
   def newCustomer: Page
   @At("/table")
   def table: Page
+  @At("/sales")
+  def sales: Page
   @At("/customers/:id")
   def customer(id: Int): Page
 }
@@ -73,6 +78,7 @@ final class Office(url: String, environment: UiEnvironment) extends Html {
         paragraph { id = "who"; text(s"${request.remoteUser.getOrElse("nobody")} at ${request.requestURI}, visit ${inject[Visit].number}") {} }
         routerLink(OfficePages(_.customers)) { text("Customers") {} }
         routerLink(OfficePages(_.table)) { text("Table") {} }
+        routerLink(OfficePages(_.sales)) { text("Sales") {} }
         routerLink(OfficePages(_.newCustomer)) { text("New customer") {} }
         press("Sign out")(inject[HttpSession].invalidate())
         DslLayer.child(router) {}
@@ -156,6 +162,20 @@ final class Office(url: String, environment: UiEnvironment) extends Html {
           }
         }
       }
+    }
+
+    // Every page that is open shows what anybody sells, as soon as it is sold.
+    def sales: Page = section("Sales") {
+      val book  = inject[SalesBook]
+      val shown = ListProperty(book.all*)
+      AbstractComponent.own(book.onSale(() => environment.dispatcher.execute(() => shown.setAll(book.all))))
+      cartesianChart(shown) {
+        caption = "Sold and planned by quarter"
+        xAxis(_.quarter) {}
+        barSeries("Sold", _.sold) {}
+        lineSeries("Planned", _.planned) {}
+      }
+      press("Sell one")(book.sell("Q4", 1))
     }
 
     def newCustomer: Page = section("New customer")(edit(Customer(0, "", ""))(Router.navigate(OfficePages(_.customers))))

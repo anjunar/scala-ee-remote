@@ -2,11 +2,11 @@ package com.anjunar.scalaee.ui.remote.sample
 
 import com.anjunar.scalaee.annotation.PreDestroy
 import com.anjunar.scalaee.cdi.context.{ApplicationScoped, RequestScoped, SessionScoped}
-import com.anjunar.scalaee.property.Property
+import com.anjunar.scalaee.property.{Property, Subscription}
 import com.anjunar.scalaee.reflection.annotation.reflect
 import com.anjunar.scalaee.validation.constraints.{Email, NotBlank, Size}
 
-import java.util.concurrent.ConcurrentSkipListMap
+import java.util.concurrent.{ConcurrentSkipListMap, CopyOnWriteArrayList}
 import java.util.concurrent.atomic.AtomicInteger
 import scala.jdk.CollectionConverters.*
 
@@ -35,6 +35,30 @@ trait Customers {
   def save(customer: Customer): Unit = synchronized {
     val id = if (customer.id != 0) customer.id else if (stored.isEmpty) 1 else stored.lastKey + 1
     val _  = stored.put(id, customer.copy(id = id))
+  }
+}
+
+/** What the office has sold in each quarter. Whoever shows it hears of each sale, in the thread of who sells. */
+final case class Sales(quarter: String, sold: Int, planned: Int)
+
+trait SalesBook {
+  def all: Seq[Sales]
+  def sell(quarter: String, pieces: Int): Unit
+  def onSale(listener: () => Unit): Subscription
+}
+
+@ApplicationScoped class StoredSales extends SalesBook {
+  private val listeners      = new CopyOnWriteArrayList[() => Unit]
+  @volatile private var kept = Vector(Sales("Q1", 42, 40), Sales("Q2", 55, 50), Sales("Q3", 38, 60), Sales("Q4", 12, 70))
+
+  def all: Seq[Sales] = kept
+  def sell(quarter: String, pieces: Int): Unit = {
+    synchronized { kept = kept.map(one => if (one.quarter == quarter) one.copy(sold = one.sold + pieces) else one) }
+    listeners.forEach(_())
+  }
+  def onSale(listener: () => Unit): Subscription = {
+    listeners.add(listener)
+    Subscription.onClose { val _ = listeners.remove(listener) }
   }
 }
 

@@ -1,7 +1,12 @@
 # Changelog
 
-## Unreleased
+## 2.1.0 (2027-01-02)
 
+* **SVG on a page**: the browser's program makes an `svg` and what is in it as SVG, and HTML again below a `foreignObject`. It made HTML elements of those
+  names, which show nothing. The protocol is the same, and the program has grown by 74 bytes with gzip.
+* **Charts on a page**: with that, the charts of `scala-ee-ui-browser-charts` live on the server as any other component. A bar that changes is one message of some
+  150 bytes; what is under the pointer and every change of size are the style sheet's and say nothing to the server. The sample has one, at `/sales`.
+* **It is built with Scala EE UI 2.1.0**, which has SVG's elements and the charts.
 * **A `select` takes what one of its options says**, and nothing else, as a browser does: `value` of the option, or its text where it has none. A disabled
   option is none.
 * **A disabled `fileUpload` takes no file**: it is a problem, `NotAccepted`, as one of another kind.

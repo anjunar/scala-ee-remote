@@ -288,6 +288,25 @@ test('a browser that the server knows no more shows what the server answers now'
   try { await expect(page.locator('[name=user]')).toBeVisible({ timeout: 15000 }); } finally { await next.stop(); }
 });
 
+test('a chart follows what is sold in another browser', async ({ page, browser }) => {
+  await signIn(page, 'ada');
+  await page.getByRole('link', { name: 'Sales' }).click();
+  const last = page.locator('.ui-chart-slot').last();
+  const sold = async () => Number((await last.getAttribute('aria-label')).match(/Sold (\d+)/)[1]);
+  await expect(last).toHaveAttribute('aria-label', /^Q4: Sold \d+, Planned 70$/);
+  const before = await sold();
+  const context = await browser.newContext();
+  const other = await context.newPage();
+  await signIn(other, 'grace');
+  await other.goto(`${office.address}/sales`);
+  await connected(other);
+  await press(other, 'Sell one');
+  await press(other, 'Sell one');
+  await expect.poll(sold).toBeGreaterThanOrEqual(before + 2);
+  expect(await page.evaluate(() => [...document.querySelectorAll('.ui-chart rect')].every(bar => bar instanceof SVGRectElement))).toBe(true);
+  await context.close();
+});
+
 test('a customer opens in a window over the table, and both are moved with the mouse', async ({ page }) => {
   await signIn(page, 'ada');
   await page.getByRole('link', { name: 'Table' }).click();

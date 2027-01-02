@@ -644,7 +644,7 @@ final class RemoteClient(
           val taken = next
           next = nextOwn(taken.nextSibling)
           take(taken, json)
-        } else parent.insertBefore(make(json), next)
+        } else parent.insertBefore(make(json, parent), next)
       }
       while (next != null) {
         val gone = next
@@ -668,7 +668,7 @@ final class RemoteClient(
       if (found != null && isLike(found, json)) {
         marked.delete(key)
         take(found, json)
-      } else head.appendChild(make(json))
+      } else head.appendChild(make(json, head))
     }
     marked.forEach { (gone, _) => val _ = head.removeChild(gone) }
   }
@@ -742,7 +742,14 @@ final class RemoteClient(
     }
   }
 
-  private def make(json: js.Any): dom.Node =
+  /** An element as the parser makes it: in the namespace of SVG from an `svg` on, and below a `foreignObject` in HTML's
+    * again. The server does not say it, since where an element is says it too.
+    */
+  private def elementIn(parent: dom.Node, name: String): dom.Element =
+    if (name == "svg" || parent.namespaceURI == Svg && parent.nodeName != "foreignObject") document.createElementNS(Svg, name)
+    else document.createElement(name)
+
+  private def make(json: js.Any, parent: dom.Node): dom.Node =
     js.typeOf(json) match {
       case "number" => known(nodes.get(json.asInstanceOf[Int]))
       case "string" =>
@@ -751,11 +758,11 @@ final class RemoteClient(
         text
       case _ =>
         val part    = json.asInstanceOf[js.Array[js.Any]]
-        val element = document.createElement(part(0).asInstanceOf[String])
+        val element = elementIn(parent, part(0).asInstanceOf[String])
         number(element)
         of(element).isMade = true
         setAttributes(element, dictionary[String](part, 1))
-        if (part.length > 2 && !strictEquals(part(2), 0)) each(part(2).asInstanceOf[js.Array[js.Any]])(child => element.appendChild(make(child)))
+        if (part.length > 2 && !strictEquals(part(2), 0)) each(part(2).asInstanceOf[js.Array[js.Any]])(child => element.appendChild(make(child, element)))
         setStyles(element, dictionary[String](part, 3))
         setProperties(element, dictionary[js.Any](part, 4), isNew = true)
         remember(element, dictionary[js.Any](part, 4))
@@ -836,7 +843,7 @@ final class RemoteClient(
       val node = known(nodes.get(operation(1).asInstanceOf[Int]))
       if (kind == "+") {
         val before = orNull(nodes.get(operation(2).asInstanceOf[Int]))
-        each(operation(3).asInstanceOf[js.Array[js.Any]])(json => node.insertBefore(make(json), before))
+        each(operation(3).asInstanceOf[js.Array[js.Any]])(json => node.insertBefore(make(json, node), before))
       } else if (kind == "t") node.nodeValue = operation(2).asInstanceOf[String]
       else {
         val element = node.asInstanceOf[dom.Element]
@@ -1538,6 +1545,7 @@ object RemoteClient {
   private final val StateAttribute = "data-ui-remote"
   private final val StateKey       = "ui-remote-state"
   private final val HeadMarker     = "data-ui-head"
+  private final val Svg            = "http://www.w3.org/2000/svg"
   private final val PingEvery      = 20000
   private final val ProveWithin    = 1000
   private final val MostUnproved   = 4

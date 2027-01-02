@@ -24,15 +24,15 @@ it: an application of theirs does not run with this one unchanged, and what this
 
 ```scala
 libraryDependencies ++= Seq(
-  "com.anjunar" %% "scala-ee-remote"         % "2.0.1",
-  "com.anjunar" %% "scala-ee-remote-cdi"     % "2.0.1",        // the contexts of CDI in a page
-  "com.anjunar" %% "scala-ee-remote-forms"   % "2.0.1",        // forms over models outlive a restart
-  "com.anjunar" %% "scala-ee-remote-testkit" % "2.0.1" % Test, // a page in a test
+  "com.anjunar" %% "scala-ee-remote"         % "2.1.0",
+  "com.anjunar" %% "scala-ee-remote-cdi"     % "2.1.0",        // the contexts of CDI in a page
+  "com.anjunar" %% "scala-ee-remote-forms"   % "2.1.0",        // forms over models outlive a restart
+  "com.anjunar" %% "scala-ee-remote-testkit" % "2.1.0" % Test, // a page in a test
   "com.anjunar" %% "scala-ee-websocket"      % "2.0.0"          // the server
 )
 ```
 
-The first is enough for pages; it brings Scala EE UI 2.0.1. Scala EE Reflection's plug-in for sbt describes the endpoint, and Scala EE CDI's
+The first is enough for pages; it brings Scala EE UI 2.1.0. Scala EE Reflection's plug-in for sbt describes the endpoint, and Scala EE CDI's
 includes it. It needs sbt 2.1 and Scala 3.9.0 or later; the family is built and checked on JDK 25. An application must not have
 `scala-ee-ui-remote` beside it: both have the same package and the same names of classes.
 
@@ -179,15 +179,33 @@ text(upload.progress.map(_.fold("")(file => s"${file.name}: ${file.received * 10
 `upload.problem` says why a file has not come. A file may have 10 MB if `maxSize` says nothing else, and no more than the deployment's
 `maxEntitySize` lets through.
 
+## Charts
+
+A chart of lines and bars needs no island. `scala-ee-ui-browser-charts` has it as a component, which follows its data on the server, and the browser is
+told what has changed of it:
+
+```scala
+own(book.onSale(() => later(sales.setAll(book.all))(using this)))
+
+cartesianChart(sales) {
+  caption = "Revenue by month"
+  xAxis(_.month) {}
+  barSeries("Revenue", _.revenue) {}
+}
+```
+
+A page has to have the chart's style sheet, `Chart.css`. The tooltips and the layout are in it, so the pointer over a chart and a window that changes its size
+send nothing. `onPick` hears of a click. The sample has such a page at `/sales`.
+
 ## What runs in the browser
 
-An editor, a map, a chart is an island: an element that a program in the browser fills. The page gives it properties and hears its
+An editor, a map, a drawing that follows the hand is an island: an element that a program in the browser fills. The page gives it properties and hears its
 events, and one with a `value` is a field of a form:
 
 ```scala
-island("sales-chart", HeadEntry.module("/charts.js")) {
-  give("points", points.map(_.asJson))
-  on("picked")(event => month.set(event.detail))
+island("sales-map", HeadEntry.module("/maps.js")) {
+  give("places", places.map(_.asJson))
+  on("picked")(event => region.set(event.detail))
 }
 islandInput("office-stars", HeadEntry.module("/office-stars.js"))(_.stars) {}
 ```

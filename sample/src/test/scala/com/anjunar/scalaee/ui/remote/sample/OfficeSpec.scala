@@ -240,6 +240,21 @@ class OfficeSpec extends AnyFunSuite with BeforeAndAfterAll {
     assert(visitor.get("/").body.contains("Sign in"))
   }
 
+  test("a chart shows what somebody else sells, and a page that has ended hears of nothing") {
+    val ada    = signedIn("ada").open("/sales")
+    val grace  = signedIn("grace").open("/sales")
+    val last   = ada.one(".ui-chart-slot[data-tip^=Q4]")
+    val before = last.attribute("aria-label")
+    assert(before.exists(_.matches("Q4: Sold \\d+, Planned 70")))
+    grace.button("Sell one").click()
+    ada.await(last.attribute("aria-label") != before)
+    grace.await(grace.one(".ui-chart-slot[data-tip^=Q4]").attribute("aria-label") == last.attribute("aria-label"))
+    // A picture that is there stays, and only its numbers are new.
+    assert(last.isThere && ada.all(".ui-chart-plot rect").size == 4)
+    Seq(ada, grace).foreach(_.close())
+    server.bean[SalesBook].sell("Q4", 1)
+  }
+
   test("a page that was parked has with its user what they had not saved, and how they had left it") {
     val page = signedIn("ada").open("/")
     page.button("Mail addresses").click()
