@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.1.0 (2027-01-02)
 
 * **SVG on a page**: the browser's program makes an `svg` and what is in it as SVG, and HTML again below a `foreignObject`. It made HTML elements of those
   names, which show nothing. The protocol is the same, and the program has grown by 74 bytes with gzip.

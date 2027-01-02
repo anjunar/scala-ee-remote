@@ -65,7 +65,7 @@ lazy val mapperV         = "2.0.0"
 lazy val scalatestV      = "3.2.19"
 
 /** Scala EE UI with its islands, what it says of them, and with the two openings. */
-lazy val uiV = "2.1.0-SNAPSHOT"
+lazy val uiV = "2.1.0"
 def ui(modules: String*): Seq[ModuleID] = modules.map(module => "com.anjunar" %% s"scala-ee-ui-$module" % uiV)
 
 // Reflection's api and runtime have to be of one release on every class path (its check F1).
